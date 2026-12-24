@@ -8,9 +8,10 @@ async function boot() {
   const { createControls } = await import('./controls.js');
   const { nearShop, STATIONS, BASES, terrain, floorAt } = await import('./world.js');
   const { addStations } = await import('./stations.js');
-  const { createMatch, canSee, TARGET } = await import('./bots.js');
+  const { createMatch, canSee, TARGET, CAPTURES } = await import('./bots.js');
   const { createArms, GUNS } = await import('./combat.js');
   const { createAvatar, createArmy } = await import('./actors.js');
+  const { createSight } = await import('./scope.js');
   const sfx = await import('./sfx.js');
   const { newInventory, summary } = await import('./shop.js');
   const { createMenu, label } = await import('./menu3d.js');
@@ -32,18 +33,25 @@ async function boot() {
   const controls = createControls(renderer, scene, state.settings);
   const menu = createMenu(scene);
   const avatar = createAvatar(controls), army = createArmy(scene);
-  let match, arms, grenade = null, pulling = 0, shake = 0, clock = 0;
+  const sight = createSight(controls.camera);
+  let bannerTime = 0, match, arms, grenade = null, pulling = 0, shake = 0, clock = 0;
   function newMatch(side) { // choosing a team starts a fresh battle
-    match = createMatch(side);
+    match = createMatch(side, Math.random, state.settings.mode);
     state.inv = newInventory();
     arms = createArms(state.inv, match.player);
     respawn();
   }
+  const tally = (t) => `${t.toUpperCase()} ${match.mode === 'FLAG' ? match.caps[t] + '/' + CAPTURES + ' flags' : match.score[t] + '/' + TARGET}`;
+  let rumble = 12;
   function respawn() {
     const p = match.player;
     p.shield = arms.armour();
     controls.spawn(p, BASES[p.team].yaw);
   }
+  let zooming = false;
+  addEventListener('mousedown', (e) => { if (e.button === 2) zooming = true; });
+  addEventListener('mouseup', (e) => { if (e.button === 2) zooming = false; });
+  addEventListener('contextmenu', (e) => e.preventDefault());
   sfx.setVolume(state.settings.sound);
   for (const type of ['pointerdown', 'keydown']) addEventListener(type, sfx.unlock);
   const banner = label(['...'], 1.4, 0.3, 60, '#111a20', 31);
@@ -65,7 +73,7 @@ async function boot() {
   warning.position.set(0, 0, -1.2);
   warning.visible = false;
   controls.camera.add(warning);
-  const guide = () => `WASD move · Space jump · Click fire · R reload · Q weapon · E shop · Esc menu | HP ${match.player.hp} Shield ${match.player.shield} · ${arms.weapon || 'no weapon'} ${arms.ammoText()} · G ${match.score.gorillas} B ${match.score.baboons} /${TARGET} · Coins ${state.inv.coins}`;
+  const guide = () => `WASD move · Space jump · Click fire · R reload · Q weapon · E shop · Esc menu | HP ${match.player.hp} Shield ${match.player.shield} · ${arms.weapon || 'no weapon'} ${arms.ammoText()} · F flag · V scope · ${tally('gorillas')} ${tally('baboons')} · Coins ${state.inv.coins}`;
   const canShop = () => playing && !match.player.dead && nearShop(controls.pos, state.team);
   function openShop() {
     playing = false;
@@ -109,6 +117,12 @@ async function boot() {
     if (id === 'vr') return enterVR();
     if (id === 'open') return openShop();
     if (id === 'close') return startPlaying();
+    if (id.startsWith('wear:')) {
+      const ok = arms.toggle(id.slice(5));
+      state.message = ok ? '' : 'Buy it first.';
+      sfx.play(ok ? 'attach' : 'fail');
+      return menu.draw(state);
+    }
     if (id.startsWith('buy:')) {
       const item = id.slice(4), result = arms.purchase(item, performance.now() / 1000);
       state.message = result.ok ? result.message + (GUNS[item] || item === 'grenade' ? ' It is in your right hand.' : '') : result.message;
@@ -118,7 +132,7 @@ async function boot() {
     }
     const action = press(state, id);
     try { localStorage.setItem('tdtc-settings', JSON.stringify(state.settings)); } catch {}
-    if (action?.startsWith('spawn')) { newMatch(state.team); placeIn = 2; }
+    if (action?.startsWith('spawn') || (id === 'mode' && state.team)) { newMatch(state.team || 'gorillas'); placeIn = 2; }
     sfx.setVolume(state.settings.sound);
     if (action === 'play' || action === 'spawn-play') return startPlaying();
     if (action === 'exit') {
@@ -195,7 +209,8 @@ async function boot() {
     if (playing) battle(dt, input, alive);
     army.update(match, playing ? dt : 0);
     avatar.update(me.team, arms.weapon, [`HEALTH ${me.hp}/150`, `ARMOUR ${me.shield}/50`, `WEAPON ${(arms.weapon || 'none').toUpperCase()}`,
-      `AMMO ${arms.ammoText()}`, `GORILLAS ${match.score.gorillas}/${TARGET}`, `BABOONS ${match.score.baboons}/${TARGET}`], dt);
+      `AMMO ${arms.ammoText()}`, tally('gorillas'), tally('baboons')], dt, { armour: arms.worn('armour'), helmet: arms.worn('helmet'), scope: arms.worn('scope') });
+    controls.rig.userData.reach = arms.weapon === 'rifle' ? 0.6 : arms.weapon === 'pistol' ? 0.2 : 0;
     flash.material.opacity = shake = Math.max(0, shake - dt);
     flash.visible = shake > 0;
     if (!playing && placeIn > 0 && --placeIn === 0) menu.place(controls.camera);
@@ -217,6 +232,10 @@ async function boot() {
       const text = (near ? 'PRESS E TO OPEN SHOP | ' : '') + guide();
       if ($('hud').textContent !== text) $('hud').textContent = text;
     }
+    const zoom = playing && !vr && zooming && arms.worn('scope') && (arms.weapon === 'rifle' || arms.weapon === 'pistol');
+    sight.group.visible = zoom;
+    if (vr) avatar.scope.render(renderer, scene, controls.camera);
+    else if (zoom) sight.render(renderer, scene);
     renderer.render(scene, controls.camera);
   });
   $('status').textContent = '';
@@ -224,8 +243,14 @@ async function boot() {
   function battle(dt, input, alive) {
     const me = match.player, camera = controls.camera;
     clock -= dt;
+    if (bannerTime > 0 && (bannerTime -= dt) <= 0 && !match.over) banner.visible = false;
     arms.wait -= dt;
+    sfx.ambience();
+    if ((rumble -= dt) <= 0) { sfx.play('thunder', 0.4); rumble = 10 + Math.random() * 15; }
     if (alive) {
+      if (input.scope && arms.toggle('scope')) sfx.play('attach');
+      // take the enemy flag: squeeze grip next to it, or press F
+      if (input.grab || controls.hands.some((h) => h.squeeze && h.world && Math.hypot(h.world.x - match.flags[me.team === 'gorillas' ? 'baboons' : 'gorillas'].x, h.world.z - match.flags[me.team === 'gorillas' ? 'baboons' : 'gorillas'].z) < 1.3)) match.pickUp(me);
       if (input.swap) { arms.swap(); sfx.play('pickup'); }
       if (input.reload) {
         const ok = arms.reload();
@@ -261,7 +286,9 @@ async function boot() {
         if (e.by.isPlayer) state.inv.coins += 50;
         if (e.victim.isPlayer) showBanner('ELIMINATED - respawning');
       } else if (e.type === 'respawn') { respawn(); banner.visible = false; }
-      else { showBanner(e.team.toUpperCase() + ' WIN!'); sfx.play(e.team === me.team ? 'win' : 'lose'); }
+      else if (e.type === 'flag') { showBanner(e.text); sfx.play('flag'); bannerTime = 3; }
+      else if (e.type === 'newmatch') { state.inv = newInventory(); arms = createArms(state.inv, me); }
+      else { showBanner('VICTORY: ' + e.team.toUpperCase() + ' WIN!'); bannerTime = 0; sfx.play(e.team === me.team ? 'win' : 'lose'); }
     }
   }
 

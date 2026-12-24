@@ -3,10 +3,10 @@ import { terrain, boxes, BASES } from './world.js';
 
 export function createScene() {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x9aadb8);
-  scene.fog = new THREE.Fog(0x9aadb8, 40, 150);
-  scene.add(new THREE.HemisphereLight(0xdfefff, 0x7a6845, 1.7));
-  const sun = new THREE.DirectionalLight(0xffe8c0, 1.6);
+  scene.background = new THREE.Color(0x2c3542);
+  scene.fog = new THREE.Fog(0x2c3542, 16, 115);
+  scene.add(new THREE.HemisphereLight(0x9fb4d8, 0x3a3328, 1.5));
+  const sun = new THREE.DirectionalLight(0x93a6c8, 0.8);
   sun.position.set(20, 30, 10);
   scene.add(sun);
 
@@ -22,10 +22,25 @@ export function createScene() {
     c.multiplyScalar(0.93 + 0.07 * Math.sin(x * 3.1) * Math.sin(z * 2.3)); // grain
     for (const [team, tint] of [['gorillas', green], ['baboons', red]]) // base lighting, baked in
       c.lerp(tint, 0.55 * Math.max(0, 1 - Math.hypot(x - BASES[team].x, z - BASES[team].z) / 16));
+    c.multiplyScalar(h < -0.3 ? 0.6 : 0.78);
     colors.push(c.r, c.g, c.b);
   }
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.computeVertexNormals();
+  // cloudy sky and soft contact shadows
+  const paint = document.createElement('canvas'); paint.width = 512; paint.height = 256;
+  const g = paint.getContext('2d'); g.fillStyle = '#242d3a'; g.fillRect(0, 0, 512, 256);
+  for (let i = 0; i < 260; i++) { g.fillStyle = i % 3 ? 'rgba(12,16,24,0.16)' : 'rgba(110,122,142,0.09)'; g.beginPath(); g.ellipse((i * 97) % 512, (i * 41) % 150, 20 + i % 50, 6 + i % 13, 0, 0, 7); g.fill(); }
+  const clouds = new THREE.CanvasTexture(paint); clouds.colorSpace = THREE.SRGBColorSpace;
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(180, 24, 12), new THREE.MeshBasicMaterial({ map: clouds, side: THREE.BackSide, fog: false })));
+  const blot = new THREE.CircleGeometry(0.75, 16); blot.rotateX(-Math.PI / 2);
+  const grounded = boxes.filter(b => b.color !== null && Math.abs(b.y - terrain(b.x, b.z)) < 0.05);
+  const shade = new THREE.InstancedMesh(blot, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }), grounded.length);
+  const o = new THREE.Object3D();
+  grounded.forEach((b, i) => { o.position.set(b.x, b.y + 0.03, b.z); o.scale.set(b.w, 1, b.d); o.updateMatrix(); shade.setMatrixAt(i, o.matrix); });
+  scene.add(shade);
+  const sky = scene.children.find(c => c.isHemisphereLight);
+  let flash = 8;
   scene.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })));
 
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(200, 300), new THREE.MeshLambertMaterial({ color: 0x2f6678 }));
@@ -59,6 +74,9 @@ export function createScene() {
     }
   }
   function update(time) {
+    const t = time / 1000;
+    if (t > flash + 0.25) flash = t + 6 + Math.random() * 10;
+    if (sky) sky.intensity = t > flash ? 3 : 1.5;
     for (const s of puffs) {
       const { x, z, offset } = s.userData, rise = (time / 1000 + offset) % 20;
       s.position.set(x + rise * 0.3, 2 + rise, z);

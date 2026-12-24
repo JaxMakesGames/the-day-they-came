@@ -1,6 +1,6 @@
 // What each menu screen shows and what each button does (no graphics here).
-export const defaults = { sound: 70, turn: 'SNAP', speed: 'NORMAL', arms: 'ON' };
-const options = { sound: [0, 35, 70, 100], turn: ['SNAP', 'SMOOTH'], speed: ['SLOW', 'NORMAL', 'FAST'], arms: ['ON', 'OFF'] };
+export const defaults = { mode: 'FLAG', sound: 70, turn: 'SNAP', speed: 'NORMAL', arms: 'ON' };
+const options = { mode: ['FLAG', 'KILLS'], sound: [0, 35, 70, 100], turn: ['SNAP', 'SMOOTH'], speed: ['SLOW', 'NORMAL', 'FAST'], arms: ['ON', 'OFF'] };
 const teamName = (t) => t ? t.toUpperCase() : 'NOT CHOSEN';
 
 export function view({ screen, team, settings: s, inVR }) {
@@ -8,11 +8,11 @@ export function view({ screen, team, settings: s, inVR }) {
     ['gorillas', 'GORILLAS', '#2f8a46'], ['baboons', 'BABOONS', '#b33a2c'], ['home', 'BACK']] };
   if (screen === 'settings') return { title: 'SETTINGS', buttons: [
     ['sound', `SOUND: ${s.sound}%`], ['turn', `VR TURNING: ${s.turn}`], ['speed', `MOVE SPEED: ${s.speed}`],
-    ['arms', `ARM MOVEMENT: ${s.arms}`], ['home', 'BACK']] };
+    ['arms', `ARM MOVEMENT: ${s.arms}`], ['mode', `MODE: ${s.mode === 'FLAG' ? 'CAPTURE THE FLAG' : '250 KILLS'}`], ['home', 'BACK']] };
   if (screen === 'help') return { title: 'HOW TO PLAY', lines: ['Left stick walk, right stick turn, A jump', 'Push and lift your hands to swing along',
-    'Grip: climb    Right trigger: fire or throw', 'Left trigger: reload    X: change weapon', 'B or Y: menu',
-    'Screen: WASD, click fire, R reload, Q change'], buttons: [['home', 'BACK']] };
-  return { title: 'THE DAY THEY CAME', lines: ['Team: ' + teamName(team) + '    version 13'], buttons: [
+    'Grip: climb    Right trigger: fire or throw', 'Left trigger: reload    X: change weapon', 'B or Y: menu    Grip: take flag    Left stick click: scope',
+    'Screen: WASD, click fire, right-click zoom', 'R reload, Q change, V scope, F flag'], buttons: [['home', 'BACK']] };
+  return { title: 'THE DAY THEY CAME', lines: ['VERSION BETA    Team: ' + teamName(team)], buttons: [
     ['play', 'PLAY', '#b8892f'], ['teams', 'CHOOSE TEAM'], ['settings', 'SETTINGS'], ['help', 'HOW TO PLAY'], ...(inVR ? [] : [['vr', 'ENTER VR', '#2a6f97']]), ['exit', 'EXIT']] };
 }
 

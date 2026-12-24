@@ -46,6 +46,15 @@ const SOUNDS = {
   empty: () => tone(1200, 900, 0.04, 0.15), reload: () => { noise(2000, 0.06, 0.3); noise(1200, 0.08, 0.3, 0.45); tone(300, 600, 0.1, 0.2, 0.9); },
   grenade: () => { tone(2000, 1500, 0.05, 0.2); noise(1000, 0.2, 0.2, 0.08); }, boom: (v) => { noise(600, 0.9, 0.8 * v); tone(100, 30, 0.7, 0.5 * v); },
   hurt: () => tone(240, 110, 0.18, 0.35, 0, 'sawtooth'),
+  attach: () => { noise(2500, 0.05, 0.4); tone(700, 1100, 0.08, 0.2, 0.08); }, flag: () => { tone(440, 660, 0.25, 0.3); tone(660, 880, 0.3, 0.25, 0.2); },
+  thunder: (v) => noise(220, 1.8, 0.7 * v),
   win: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.3, 0.3, i * 0.18)), lose: () => [392, 330, 262, 196].forEach((f, i) => tone(f, f, 0.35, 0.3, i * 0.22))
 };
+let wind;
+export function ambience() { // one quiet looping wind, started once
+  if (!ctx || wind) return;
+  wind = ctx.createBufferSource(); wind.buffer = noiseBuffer; wind.loop = true;
+  const f = ctx.createBiquadFilter(), g = ctx.createGain(); f.type = 'lowpass'; f.frequency.value = 260; g.gain.value = 0.05;
+  wind.connect(f).connect(g).connect(out); wind.start();
+}
 export function play(name, volume = 1) { if (ctx && level && volume > 0.03) SOUNDS[name](Math.min(1, volume)); }

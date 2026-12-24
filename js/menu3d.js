@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { view } from './menuData.js';
+import { model } from './models.js';
 import { ITEMS, summary, shield } from './shop.js';
 
 function textTexture(lines, w, h, size, background) {
@@ -26,16 +27,6 @@ export function label(lines, width, height, size, background, order, onTop = tru
   if (onTop) return flat({ map }, order).make(new THREE.PlaneGeometry(width, height));
   return new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map }));
 }
-// Small 3D model of each shop item: [w, h, d, x, y, colour]
-const SHAPES = {
-  rifle: [[0.34, 0.07, 0.05, 0, 0, '#777d80'], [0.06, 0.12, 0.05, -0.04, -0.08, '#444'], [0.1, 0.09, 0.05, -0.2, -0.03, '#8a5a30']],
-  pistol: [[0.2, 0.07, 0.05, 0, 0.02, '#999'], [0.07, 0.13, 0.05, -0.06, -0.06, '#555']],
-  grenade: [[0.12, 0.14, 0.12, 0, -0.02, '#667a35'], [0.05, 0.05, 0.05, 0, 0.08, '#bbb']],
-  helmet: [[0.22, 0.12, 0.2, 0, 0, '#657050'], [0.28, 0.03, 0.24, 0, -0.07, '#4a5040']],
-  armour: [[0.22, 0.24, 0.08, 0, 0, '#59624a'], [0.08, 0.08, 0.02, 0, -0.03, '#c9a95a']],
-  ammo: [[0.09, 0.17, 0.06, -0.06, 0, '#b8892f'], [0.09, 0.17, 0.06, 0.06, 0, '#8d6a24']]
-};
-
 export function createMenu(scene) {
   const group = new THREE.Group();
   scene.add(group);
@@ -53,19 +44,21 @@ export function createMenu(scene) {
     buttons.push({ button: g, block, color });
   }
   function drawShop({ inv, message }) {
-    add(label([`WEAPON SHOP    COINS: ${inv.coins}`, message || `Health 150   Shield ${shield(inv)}`,
-      'Inventory: ' + summary(inv)], 2.1, 0.36, 46, 'rgba(12,20,26,0.95)', 11), 0, 0.72, 0);
+    add(label([`WEAPON SHOP    COINS: ${inv.coins}`, message || `Armour ${shield(inv)}/50`, 'Inventory: ' + summary(inv)], 2.5, 0.36, 46, 'rgba(12,20,26,0.95)', 11), 0, 0.72, 0);
     ITEMS.forEach((item, i) => {
-      const x = (i % 3 - 1) * 0.72, y = i < 3 ? 0.28 : -0.38;
-      add(label([item.name, item.price + ' coins'], 0.68, 0.6, 44, 'rgba(30,48,58,0.95)', 11), x, y, -0.01);
-      // the text sits mid-card, the model above it and BUY below
-      SHAPES[item.id].forEach(([w, h, d, mx, my, color], n) =>
-        add(flat({ color }, 14 + n).make(new THREE.BoxGeometry(w, h, d)), x + mx, y + 0.19 + my, 0.05));
-      button('buy:' + item.id, 'BUY', inv.coins >= item.price ? '#2f8a46' : '#666666', x, y - 0.2, 0.5);
+      const x = (i % 4 - 1.5) * 0.64, y = i < 4 ? 0.26 : -0.4;
+      add(label([item.name, item.price + ' coins'], 0.6, 0.62, 40, 'rgba(30,48,58,0.95)', 11), x, y, -0.01);
+      const shown = model(item.id);
+      shown.rotation.y = item.id === 'armour' ? 2.7 : 1.3;
+      shown.scale.setScalar(item.id === 'armour' ? 0.5 : item.id === 'rifle' ? 0.45 : 0.85);
+      shown.traverse((m) => { if (m.isMesh) { m.material.transparent = true; m.renderOrder = 15; } });
+      add(shown, x + (item.id === 'rifle' ? 0.07 : 0), y + 0.14, 0.14);
+      button('buy:' + item.id, 'BUY', inv.coins >= item.price ? '#2f8a46' : '#666666', x, y - 0.22, 0.46);
     });
-    button('close', 'CLOSE SHOP', '#b33a2c', 0, -0.83, 1.1);
+    ['scope', 'armour', 'helmet'].forEach((id, i) => button('wear:' + id,
+      `${id.toUpperCase()}: ${!inv.owned[id] ? '-' : inv.off[id] ? 'OFF' : 'ON'}`, '#37505e', (i - 1) * 0.72, -0.84, 0.68));
+    button('close', 'CLOSE SHOP', '#b33a2c', 0, -1.07, 1.1);
   }
-
   function draw(state) {
     group.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
     group.clear();

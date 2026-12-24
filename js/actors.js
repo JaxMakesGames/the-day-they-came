@@ -1,5 +1,7 @@
 // Things you see: your arms and gun, the bots, tracers and the wrist display.
 import * as THREE from 'three';
+import { model, flagModel } from './models.js';
+import { createScope } from './scope.js';
 const lambert = (color) => new THREE.MeshLambertMaterial({ color });
 const FUR = { gorillas: 0x33302e, baboons: 0xa57c4c }, SKIN = { gorillas: 0x6b5d54, baboons: 0xd2a679 };
 
@@ -34,17 +36,17 @@ export function createAvatar(controls) {
 
   const gun = new THREE.Group(); rig.add(gun);
   const models = {}, mags = {};
+  const scope = createScope(), vest = model('armour'), helmet = model('helmet');
+  rig.add(vest, helmet); gun.add(scope.group);
   let anim = null;
   for (const [id, parts] of Object.entries({
     pistol: [[0.05, 0.07, 0.22, 0, 0.09, -0.08, 0x999999], [0.045, 0.13, 0.06, 0, 0.01, 0, 0x444444]],
     rifle: [[0.07, 0.09, 0.45, 0, 0.09, -0.12, 0x707780], [0.03, 0.03, 0.3, 0, 0.1, -0.48, 0x222222], [0.05, 0.16, 0.07, 0, -0.02, -0.18, 0x222222], [0.06, 0.09, 0.2, 0, 0.07, 0.18, 0x8a5a30]],
     grenade: [[0.11, 0.13, 0.11, 0, 0.1, -0.03, 0x667a35], [0.04, 0.05, 0.04, 0, 0.19, -0.03, 0xbbbbbb]] })) {
-    const g = new THREE.Group(); gun.add(g); models[id] = g;
-    for (const [w, h, d, x, y, z, color] of parts) add(g, new THREE.BoxGeometry(w, h, d), lambert(color), x, y, z);
+    const g = model(id); gun.add(g); models[id] = g;
   }
-  mags.pistol = add(models.pistol, new THREE.BoxGeometry(0.035, 0.1, 0.045), lambert(0xc9a95a), 0, -0.06, 0);
-  mags.rifle = add(models.rifle, new THREE.BoxGeometry(0.045, 0.16, 0.07), lambert(0xc9a95a), 0, -0.04, -0.08);
-  const pin = add(models.grenade, new THREE.TorusGeometry(0.035, 0.008, 6, 12), lambert(0xffdd55), 0, 0.23, -0.03);
+  mags.pistol = models.pistol.userData.mag; mags.rifle = models.rifle.userData.mag;
+  const pin = models.grenade.userData.pin;
   const play = (type) => { anim = { type, t: 0, dur: type === 'reload' ? 1.2 : 0.45 }; };
 
   const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 384;
@@ -53,12 +55,18 @@ export function createAvatar(controls) {
   hud.renderOrder = 8;
   let shown = '';
 
-  function update(team, weapon, lines, dt = 0) {
+  function update(team, weapon, lines, dt = 0, wear = {}) {
+    const look = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ').y;
+    vest.visible = !!wear.armour; helmet.visible = !!wear.helmet;
+    vest.position.set(0, -0.5, 0.06).applyAxisAngle(up, look).add(camera.position); vest.rotation.y = look;
+    helmet.position.set(0, 0.11, 0.02).applyAxisAngle(up, look).add(camera.position); helmet.rotation.y = look;
+    scope.group.visible = !!wear.scope && (weapon === 'rifle' || weapon === 'pistol');
+    scope.group.position.set(0, weapon === 'rifle' ? 0.215 : 0.175, weapon === 'rifle' ? -0.08 : -0.03);
     if (anim && (anim.t += dt) >= anim.dur) anim = null;
     const p = anim ? anim.t / anim.dur : 0, drop = p < 0.5 ? p * 2 : (1 - p) * 2;
     if (anim?.type === 'pin') weapon = 'grenade';
     const right = hands.find((h) => h.side > 0)?.local;
-    if (mags.pistol) { mags.pistol.position.y = -0.06; mags.rifle.position.y = -0.04; pin.position.x = 0; }
+    if (mags.pistol) { mags.pistol.position.y = 0; mags.rifle.position.y = 0; pin.position.x = 0; }
     if (anim?.type === 'reload' && mags[weapon]) mags[weapon].position.y -= drop * 0.25;
     if (anim?.type === 'pin' && p > 0.5) pin.position.x = -(p - 0.5) * 0.5;
     fur.color.set(FUR[team]); skin.color.set(SKIN[team]);
@@ -103,7 +111,7 @@ export function createAvatar(controls) {
       texture.needsUpdate = true;
     }
   }
-  return { update, play, hud, gun, models, mags, pin, arms };
+  return { update, play, hud, scope, vest, gun, models, mags, pin, arms };
 }
 
 export function createArmy(scene) {
@@ -125,12 +133,23 @@ export function createArmy(scene) {
   const blast = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true, opacity: 0.5, depthWrite: false }));
   nade.visible = blast.visible = false; scene.add(nade, blast);
 
+  const flags = { gorillas: flagModel(0x35d060), baboons: flagModel(0xf0402c) };
+  scene.add(flags.gorillas, flags.baboons);
+  function placeFlags(match) {
+    for (const [team, mesh] of Object.entries(flags)) {
+      const f = match.flags[team], c = f.carrier;
+      mesh.visible = match.mode === 'FLAG';
+      mesh.position.set(f.x + (c ? 0.35 : 0), f.y + (c ? 0.2 : 0), f.z + (c ? 0.25 : 0));
+      mesh.scale.setScalar(c ? 0.75 : 1);
+    }
+  }
   function tracer(a, b) {
     lines.set([a.x, a.y, a.z, b.x, b.y, b.z], next * 6);
     life[next] = 0.07; next = (next + 1) % 40;
   }
   function update(match, dt) {
     time += dt;
+    placeFlags(match);
     match.units.forEach((u, i) => {
       if (painted !== match) PARTS.forEach((p, n) => meshes[n].setColorAt(i, color.set(
         p[6] === 'fur' ? FUR[u.team] : p[6] === 'skin' ? SKIN[u.team] : p[6] === 'gun' ? 0x222222 : u.team === 'gorillas' ? 0x3fae5a : 0xc8402f)));

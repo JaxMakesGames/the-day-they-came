@@ -32,7 +32,7 @@ export function createControls(renderer, scene, settings) {
   addEventListener('keydown', (e) => { keys.add(e.code); if (e.code === 'Space') { e.preventDefault(); jump(); } });
   addEventListener('keyup', (e) => keys.delete(e.code));
   addEventListener('blur', () => { keys.clear(); mouseDown = false; });
-  addEventListener('mousedown', () => { mouseDown = active && !!document.pointerLockElement; });
+  addEventListener('mousedown', (e) => { mouseDown = e?.button !== 2 && active && !!document.pointerLockElement; });
   addEventListener('mouseup', () => { mouseDown = false; });
   const canvas = renderer.domElement;
   addEventListener('mousemove', (e) => {
@@ -49,7 +49,7 @@ export function createControls(renderer, scene, settings) {
     active = playing;
     const vr = renderer.xr.isPresenting, head = camera.position;
     const pace = { SLOW: 0.7, NORMAL: 1, FAST: 1.4 }[settings.speed];
-    const input = { menu: false, fire: false, reload: false, swap: false };
+    const input = { menu: false, fire: false, reload: false, swap: false, scope: false, grab: false };
     const look = vr ? new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ').y : 0;
     let dx = 0, dz = 0, climbY = null, mx = 0, mz = 0, turned = false;
     const walk = (right, forward, speed) => {
@@ -83,6 +83,8 @@ export function createControls(renderer, scene, settings) {
       input.fire = mouseDown;
       input.reload = edge('r', keys.has('KeyR'));
       input.swap = edge('q', keys.has('KeyQ'));
+      input.scope = edge('v', keys.has('KeyV'));
+      input.grab = keys.has('KeyF');
     } else {
       let pushes = 0, climbs = 0, px = 0, pz = 0, cy = 0, lift = 0, menu = false;
       for (const h of hands) {
@@ -93,6 +95,7 @@ export function createControls(renderer, scene, settings) {
         if (h.side < 0) {
           const reload = edge('reload', b(0)), swap = edge('swap', b(4));
           input.reload = playing && reload; input.swap = playing && swap;
+          input.scope = edge('scope', b(3)) && playing;
           if (playing && Math.hypot(x, y) > 0.18) walk(x, -y, 3.5);
         } else {
           input.fire = b(0);
@@ -110,7 +113,14 @@ export function createControls(renderer, scene, settings) {
         const [wx, wz] = turn(h.local.x, h.local.z);
         const x0 = rig.position.x + wx, z0 = rig.position.z + wz, y0 = rig.position.y + h.local.y;
         const surface = floorAt(x0, z0, pos.y + 0.6);
-        const contact = playing && settings.arms === 'ON' && (y0 <= surface + 0.08 || touching(x0, y0, z0));
+        // the end of a held weapon can push off things too
+        let poke = false;
+        if (h.side > 0 && rig.userData?.reach) {
+          const tip = new THREE.Vector3(0, 0.09, -rig.userData.reach).applyQuaternion(h.quat).add(h.local), [qx, qz] = turn(tip.x, tip.z);
+          poke = touching(rig.position.x + qx, rig.position.y + tip.y, rig.position.z + qz);
+        }
+        h.squeeze = b(1); h.world = { x: x0, y: y0, z: z0 };
+        const contact = playing && settings.arms === 'ON' && (y0 <= surface + 0.08 || touching(x0, y0, z0) || poke);
         h.curl = b(1) || contact;
         if (contact) {
           if (h.prev) {
