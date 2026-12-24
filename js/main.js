@@ -1,0 +1,310 @@
+import { enterVR, gameReady, gameFailed } from './vr.js';
+
+const $ = (id) => document.getElementById(id);
+
+async function boot() {
+  const THREE = await import('three');
+  const { createScene } = await import('./scene.js');
+  const { createControls } = await import('./controls.js');
+  const { nearShop, STATIONS, BASES, terrain, floorAt } = await import('./world.js');
+  const { addStations } = await import('./stations.js');
+  const { createMatch, canSee, TARGET } = await import('./bots.js');
+  const { createArms, GUNS } = await import('./combat.js');
+  const { createAvatar, createArmy } = await import('./actors.js');
+  const sfx = await import('./sfx.js');
+  const { newInventory, summary } = await import('./shop.js');
+  const { createMenu, label } = await import('./menu3d.js');
+  const { press, defaults } = await import('./menuData.js');
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.xr.enabled = true;
+  renderer.xr.setReferenceSpaceType('local-floor');
+  document.body.prepend(renderer.domElement);
+  const canvas = renderer.domElement;
+
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem('tdtc-settings')) || {}; } catch {}
+  const state = { screen: 'home', team: null, settings: { ...defaults, ...saved } };
+
+  const { scene, update } = createScene();
+  const controls = createControls(renderer, scene, state.settings);
+  const menu = createMenu(scene);
+  const avatar = createAvatar(controls), army = createArmy(scene);
+  let match, arms, grenade = null, pulling = 0, shake = 0, clock = 0;
+  function newMatch(side) { // choosing a team starts a fresh battle
+    match = createMatch(side);
+    state.inv = newInventory();
+    arms = createArms(state.inv, match.player);
+    respawn();
+  }
+  function respawn() {
+    const p = match.player;
+    p.shield = arms.armour();
+    controls.spawn(p, BASES[p.team].yaw);
+  }
+  sfx.setVolume(state.settings.sound);
+  for (const type of ['pointerdown', 'keydown']) addEventListener(type, sfx.unlock);
+  const banner = label(['...'], 1.4, 0.3, 60, '#111a20', 31);
+  const flash = new THREE.Mesh(new THREE.RingGeometry(0.28, 1.2, 32), new THREE.MeshBasicMaterial({ color: 0xcc1100, transparent: true, opacity: 0, depthTest: false }));
+  flash.renderOrder = 25; flash.position.z = -0.4; flash.visible = false;
+  banner.position.set(0, 0.25, -1.6); banner.visible = false;
+  controls.camera.add(flash, banner);
+  function showBanner(text) {
+    const next = label([text], 1.4, 0.3, 60, '#111a20', 31);
+    banner.material.map.dispose();
+    banner.material = next.material;
+    banner.visible = true;
+  }
+  let playing = false, placeIn = 2, lost = 0;
+  newMatch('gorillas');
+  addStations(scene);
+  const openButton = createMenu(scene); // floating OPEN SHOP button at your team's counter
+  const warning = label(['CONTROLLERS NOT TRACKED', 'Turn on both controllers'], 0.9, 0.25, 40, '#8c2a1e', 30);
+  warning.position.set(0, 0, -1.2);
+  warning.visible = false;
+  controls.camera.add(warning);
+  const guide = () => `WASD move · Space jump · Click fire · R reload · Q weapon · E shop · Esc menu | HP ${match.player.hp} Shield ${match.player.shield} · ${arms.weapon || 'no weapon'} ${arms.ammoText()} · G ${match.score.gorillas} B ${match.score.baboons} /${TARGET} · Coins ${state.inv.coins}`;
+  const canShop = () => playing && !match.player.dead && nearShop(controls.pos, state.team);
+  function openShop() {
+    playing = false;
+    sfx.play('open');
+    state.screen = 'shop'; state.message = '';
+    menu.draw(state);
+    menu.group.visible = true;
+    controls.level();
+    placeIn = 2;
+    $('hud').textContent = 'Click BUY or CLOSE SHOP';
+    document.exitPointerLock?.();
+  }
+
+  const lock = () => canvas.requestPointerLock?.()?.catch?.(() => {});
+
+  function openMenu() {
+    playing = false;
+    state.screen = 'home';
+    state.inVR = renderer.xr.isPresenting;
+    menu.draw(state);
+    menu.group.visible = true;
+    controls.level();
+    placeIn = 2; // wait for headset tracking before placing
+    $('hud').textContent = '';
+    document.exitPointerLock?.();
+  }
+  function startPlaying() {
+    playing = true;
+    battle.held = true; // the click or trigger that closed a menu must not fire
+    menu.group.visible = false;
+    controls.level();
+    if (!renderer.xr.isPresenting) {
+      $('hud').textContent = guide();
+      lock();
+    }
+  }
+  function select(button) {
+    sfx.unlock();
+    sfx.play('click');
+    const id = button.button.userData.id;
+    if (id === 'vr') return enterVR();
+    if (id === 'open') return openShop();
+    if (id === 'close') return startPlaying();
+    if (id.startsWith('buy:')) {
+      const item = id.slice(4), result = arms.purchase(item, performance.now() / 1000);
+      state.message = result.ok ? result.message + (GUNS[item] || item === 'grenade' ? ' It is in your right hand.' : '') : result.message;
+      sfx.play(result.ok ? 'buy' : 'fail');
+      if (result.ok) sfx.play('pickup');
+      return menu.draw(state);
+    }
+    const action = press(state, id);
+    try { localStorage.setItem('tdtc-settings', JSON.stringify(state.settings)); } catch {}
+    if (action?.startsWith('spawn')) { newMatch(state.team); placeIn = 2; }
+    sfx.setVolume(state.settings.sound);
+    if (action === 'play' || action === 'spawn-play') return startPlaying();
+    if (action === 'exit') {
+      renderer.xr.getSession()?.end();
+      $('goodbye').hidden = false;
+      return;
+    }
+    menu.draw(state);
+  }
+
+  // VR: point with either controller, pull the trigger
+  const pointers = [0, 1].map((i) => {
+    const controller = renderer.xr.getController(i);
+    const laser = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -3)]),
+      new THREE.LineBasicMaterial({ color: 0xffdd77, transparent: true, depthTest: false }));
+    laser.renderOrder = 20;
+    controller.add(laser);
+        const aim = () => {
+      menu.ray.ray.origin.setFromMatrixPosition(controller.matrixWorld);
+      menu.ray.ray.direction.set(0, 0, -1).transformDirection(controller.matrixWorld);
+      return menu.hit(menu.ray);
+    };
+    controller.addEventListener('selectstart', () => {
+      sfx.unlock(); const b = (!playing && aim()) || (aim(), openButton.group.visible && openButton.hit(menu.ray)); if (b) select(b); });
+    return { aim, laser };
+  });
+
+  // Screen: point and click with the mouse
+  const mouse = new THREE.Vector2(9, 9);
+  const mouseHit = () => { menu.ray.setFromCamera(mouse, controls.camera); return menu.hit(menu.ray); };
+  const setMouse = (e) => mouse.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2);
+  canvas.addEventListener('pointermove', setMouse);
+  canvas.addEventListener('click', (e) => {
+    if (playing) return canShop() && !document.pointerLockElement ? openShop() : lock();
+    setMouse(e);
+    const b = mouseHit();
+    if (b) select(b);
+  });
+  addEventListener('keydown', (e) => { if (e.code === 'Escape' && (playing || state.screen === 'shop')) openMenu();
+    if (e.code === 'KeyE' && canShop()) openShop(); });
+  document.addEventListener('pointerlockchange', () => {
+    if (!document.pointerLockElement && playing && !renderer.xr.isPresenting) openMenu();
+  });
+  addEventListener('resize', () => {
+    if (renderer.xr.isPresenting) return;
+    controls.camera.aspect = innerWidth / innerHeight;
+    controls.camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  });
+  $('return').onclick = () => { $('goodbye').hidden = true; openMenu(); };
+
+  renderer.xr.setFramebufferScaleFactor(0.9); // fewer pixels for a steadier frame rate
+  gameReady(async (session) => {
+    session.addEventListener('end', () => { $('vr').hidden = false; openMenu(); });
+    await renderer.xr.setSession(session);
+    sfx.unlock();
+    renderer.xr.setFoveation(1); // less detail at the edges of view
+    $('vr').hidden = true;
+    openMenu();
+  });
+
+  openMenu();
+  let last = 0;
+  renderer.setAnimationLoop((time) => {
+    const dt = Math.min(0.05, (time - last) / 1000 || 0);
+    last = time;
+    update(time);
+    const vr = renderer.xr.isPresenting;
+    const me = match.player, alive = playing && !me.dead;
+    const input = controls.update(dt, alive);
+    if (input.menu && (playing || state.screen === 'shop')) openMenu();
+    Object.assign(me, { x: controls.pos.x, y: controls.pos.y, z: controls.pos.z });
+    if (playing) battle(dt, input, alive);
+    army.update(match, playing ? dt : 0);
+    avatar.update(me.team, arms.weapon, [`HEALTH ${me.hp}/150`, `ARMOUR ${me.shield}/50`, `WEAPON ${(arms.weapon || 'none').toUpperCase()}`,
+      `AMMO ${arms.ammoText()}`, `GORILLAS ${match.score.gorillas}/${TARGET}`, `BABOONS ${match.score.baboons}/${TARGET}`], dt);
+    flash.material.opacity = shake = Math.max(0, shake - dt);
+    flash.visible = shake > 0;
+    if (!playing && placeIn > 0 && --placeIn === 0) menu.place(controls.camera);
+    const hovered = playing ? [] : (vr ? pointers.map((p) => p.aim()) : [mouseHit()]);
+    const near = canShop();
+    if (near && !openButton.group.visible) {
+      const s = STATIONS[state.team];
+      openButton.draw({ screen: 'open' });
+      openButton.group.position.set(s.x, terrain(s.x, s.z) + 1.7, s.z + s.front * 0.6);
+      openButton.group.rotation.y = s.front > 0 ? 0 : Math.PI;
+    }
+    openButton.group.visible = near;
+    for (const p of pointers) p.laser.visible = vr && (!playing || near);
+    menu.highlight(hovered);
+    openButton.highlight(near && vr ? pointers.map((p) => openButton.hit((p.aim(), menu.ray))) : []);
+    lost = vr && controls.tracked() < 2 ? lost + dt : 0;
+    warning.visible = lost > 2;
+    if (playing && !vr) {
+      const text = (near ? 'PRESS E TO OPEN SHOP | ' : '') + guide();
+      if ($('hud').textContent !== text) $('hud').textContent = text;
+    }
+    renderer.render(scene, controls.camera);
+  });
+  $('status').textContent = '';
+
+  function battle(dt, input, alive) {
+    const me = match.player, camera = controls.camera;
+    clock -= dt;
+    arms.wait -= dt;
+    if (alive) {
+      if (input.swap) { arms.swap(); sfx.play('pickup'); }
+      if (input.reload) {
+        const ok = arms.reload();
+        sfx.play(ok ? 'reload' : 'empty');
+        if (ok) avatar.play('reload');
+      }
+      // pistol and grenade need a fresh press; the rifle keeps firing
+      if (input.fire && (arms.weapon === 'rifle' || !battle.held)) shoot(camera);
+    }
+    battle.held = input.fire;
+    if (pulling > 0 && (pulling -= dt) <= 0 && !me.dead) throwGrenade(camera);
+    if (grenade) {
+      grenade.vy -= 12 * dt;
+      grenade.x += grenade.vx * dt; grenade.y += grenade.vy * dt; grenade.z += grenade.vz * dt;
+      const floor = floorAt(grenade.x, grenade.z, grenade.y) + 0.12;
+      if (grenade.y < floor) { grenade.y = floor; grenade.vx *= 0.5; grenade.vz *= 0.5; grenade.vy = 0; }
+      army.nade.position.set(grenade.x, grenade.y, grenade.z);
+      if ((grenade.fuse -= dt) <= 0) {
+        for (const u of match.units) if (Math.hypot(u.x - grenade.x, u.y - grenade.y, u.z - grenade.z) < 5) match.hurt(u, 110, me);
+        army.explode(grenade);
+        sfx.play('boom', 1 - Math.hypot(me.x - grenade.x, me.z - grenade.z) / 60);
+        grenade = null; army.nade.visible = false;
+      }
+    }
+    match.update(dt);
+    for (const e of match.events.splice(0)) {
+      if (e.type === 'shot') {
+        army.tracer({ x: e.from.x, y: e.from.y + 1, z: e.from.z }, { x: e.to.x, y: e.to.y + 1, z: e.to.z });
+        const near = 1 - Math.hypot(e.from.x - me.x, e.from.z - me.z) / 30;
+        if (near > 0.1 && clock <= 0) { sfx.play('pistol', near * 0.35); clock = 0.12; }
+      } else if (e.type === 'hurt') { sfx.play('hurt'); shake = 0.45; }
+      else if (e.type === 'kill') {
+        if (e.by.isPlayer) state.inv.coins += 50;
+        if (e.victim.isPlayer) showBanner('ELIMINATED - respawning');
+      } else if (e.type === 'respawn') { respawn(); banner.visible = false; }
+      else { showBanner(e.team.toUpperCase() + ' WIN!'); sfx.play(e.team === me.team ? 'win' : 'lose'); }
+    }
+  }
+
+  function throwGrenade(camera) {
+    const vr = renderer.xr.isPresenting, hand = controls.hands.find((h) => h.side > 0);
+    const from = vr ? controls.rig.localToWorld(hand.local.clone()) : camera.getWorldPosition(new THREE.Vector3());
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion((vr ? hand.aim : camera).getWorldQuaternion(new THREE.Quaternion()));
+    grenade = { x: from.x, y: from.y, z: from.z, vx: dir.x * 13, vy: dir.y * 13 + 3, vz: dir.z * 13, fuse: 2 };
+    army.nade.visible = true;
+  }
+
+  function shoot(camera) {
+    const kind = arms.fire();
+    if (!kind) return;
+    if (kind === 'empty') return sfx.play('empty');
+    const me = match.player, vr = renderer.xr.isPresenting;
+    const hand = controls.hands.find((h) => h.side > 0);
+    const from = vr ? controls.rig.localToWorld(hand.local.clone()) : camera.getWorldPosition(new THREE.Vector3());
+    const aim = vr ? hand.aim : camera;
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(aim.getWorldQuaternion(new THREE.Quaternion()));
+    if (kind === 'grenade') { // pin first, then throw
+      sfx.play('grenade');
+      avatar.play('pin');
+      pulling = 0.45;
+      return;
+    }
+    sfx.play(kind);
+    let best = null, range = 60;
+    for (const u of match.units) {
+      if (u.dead || u.team === me.team) continue;
+      const c = new THREE.Vector3(u.x, u.y + 0.95, u.z).sub(from), t = c.dot(dir);
+      if (t > 0 && t < range && c.addScaledVector(dir, -t).length() < 0.65) { best = u; range = t; }
+    }
+    // the ray test uses eye-to-target cover, so you can't shoot through bunkers
+    if (best && !canSee(me, best)) best = null;
+    const end = dir.clone().multiplyScalar(best ? range : 40).add(from);
+    army.tracer(from, end);
+    if (best) match.hurt(best, GUNS[kind].damage, me);
+  }
+}
+
+boot().catch((error) => {
+  console.error(error);
+  gameFailed(error);
+  $('status').textContent = 'The game could not load: ' + error.message;
+});
