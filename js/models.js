@@ -7,11 +7,20 @@ function texture(base, streak, n) {
   for (let i = 0; i < n; i++) { const y = (i * 37) % 128, x = (i * 53) % 128; g.globalAlpha = 0.15 + (i % 5) * 0.08; g.beginPath(); g.moveTo(x - 40, y); g.lineTo(x + 40, y + (i % 3) - 1); g.stroke(); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
 }
+function flameSign() { // yellow flammable label
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'); g.fillStyle = '#111'; g.fillRect(0, 0, 128, 128); g.fillStyle = '#e0ad16'; g.fillRect(6, 6, 116, 116);
+  g.fillStyle = '#111'; g.beginPath(); g.moveTo(44, 100);
+  for (const [x, y] of [[28, 74], [40, 50], [46, 68], [58, 38], [78, 16], [72, 46], [88, 62], [96, 46], [102, 76], [86, 100], [74, 100], [82, 80], [68, 66], [62, 84], [52, 76], [50, 90], [58, 100]]) g.lineTo(x, y);
+  g.fill(); g.fillRect(26, 106, 76, 4);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
 let T;
 export function model(id) {
   T ||= { steel: texture('#565c62', '#c8ced4', 220), black: texture('#24272a', '#777d84', 120), wood: texture('#6b4022', '#2a1408', 260),
     olive: texture('#4d5634', '#1f2414', 300), brass: texture('#b08a35', '#ffe6a0', 90),
-    poly: texture('#2b2d30', '#55595e', 400), frag: texture('#6a6142', '#2f2a18', 320), yellow: texture('#c9a520', '#4a3a08', 180), red: texture('#9a2a20', '#3a0a06', 60) };
+    poly: texture('#2b2d30', '#55595e', 400), tan: texture('#8c7045', '#c9ab78', 260), can: texture('#8a7a62', '#b8a88c', 120),
+    brown: texture('#4a2a14', '#8a5a34', 70), cloth: texture('#a8977c', '#5e5040', 600), sign: flameSign(), amber: texture('#8a5a16', '#e0b060', 60), frag: texture('#6a6142', '#2f2a18', 320), yellow: texture('#c9a520', '#4a3a08', 180), red: texture('#9a2a20', '#3a0a06', 60) };
   const g = new THREE.Group();
   const add = (geo, kind, x, y, z, rx = 0, ry = 0, rz = 0) => {
     const metal = kind === 'steel' || kind === 'black' || kind === 'brass';
@@ -80,6 +89,31 @@ export function model(id) {
     tube(0.012, 0.026, 'steel', 0, cy + 0.089, cz, 0); box(0.042, 0.016, 0.022, 'steel', 0.008, cy + 0.107, cz);
     [[.033,.095,.6],[.047,.068,.3],[.054,.033,.1],[.055,-.004,-.05]].forEach(([x, y, lean]) => add(new THREE.BoxGeometry(0.006, 0.04, 0.016), 'steel', x, cy + y, cz, 0, 0, lean));
     ring(0.027, 0.0028, 'steel', -0.002, cy + 0.076, cz + 0.026); g.userData.pin = group('pin'); g.userData.pin.add(g.children[g.children.length - 2]);
+  } else if (id === 'sniper') { // tan precision rifle: open stock, long slotted fore-end, suppressor, bipod
+    plate([[-.34,.108],[-.11,.11],[-.11,.052],[-.19,.05],[-.21,.012],[-.33,.012],[-.34,.04]], 0.03, 'tan', [[[-.315,.09],[-.235,.092],[-.235,.064],[-.315,.062]], [[-.215,.092],[-.14,.094],[-.15,.068],[-.215,.066]], [[-.315,.045],[-.225,.047],[-.228,.027],[-.315,.027]]]);
+    plate([[-.385,.008],[-.34,.008],[-.34,.114],[-.385,.114]], 0.044, 'black');
+    plate([[-.29,.128],[-.15,.13],[-.155,.144],[-.29,.142]], 0.036, 'black'); tube(0.006, 0.03, 'black', 0, 0.118, 0.22, 0);
+    plate([[-.11,.05],[-.11,.122],[.37,.122],[.39,.102],[.37,.074],[.12,.072],[.108,.036],[.035,.034],[.02,.048]], 0.046, 'tan');
+    for (let u = .15; u < .36; u += .036) for (const v of [.085, .104]) box(0.049, 0.007, 0.024, 'black', 0, v, -u);
+    for (let u = -.09; u < .37; u += .018) box(0.022, 0.006, 0.009, 'tan', 0, 0.127, -u);
+    plate([[-.038,.052],[.006,.052],[-.008,-.046],[-.052,-.042]], 0.032, 'poly');
+    ring(0.026, 0.004, 'tan', 0, 0.028, -0.048, Math.PI / 2); plate([[.03,.04],[.038,.04],[.033,.018],[.039,.008],[.029,.01],[.026,.024]], 0.007, 'black');
+    plate([[.052,.046],[.118,.05],[.12,.004],[.058,-.002]], 0.03, 'black', [], group('mag'));
+    tube(0.0115, 0.27, 'tan', 0, 0.102, -0.52); tube(0.027, 0.2, 'can', 0, 0.102, -0.74); tube(0.009, 0.004, 'black', 0, 0.102, -0.842);
+    box(0.034, 0.02, 0.07, 'black', 0, 0.063, -0.34);
+    for (const x of [-1, 1]) { add(new THREE.CylinderGeometry(0.006, 0.006, 0.14, 8), 'black', x * 0.03, -0.01, -0.36, -0.12, 0, x * 0.22); add(new THREE.SphereGeometry(0.012, 8, 6), 'poly', x * 0.047, -0.08, -0.352); }
+    const bolt = group('bolt'); // handle pivots about the receiver
+    bolt.position.set(0, 0.098, 0.01);
+    for (const m of [add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.055, 8), 'black', 0.038, -0.01, 0, 0, 0, 1.3), add(new THREE.SphereGeometry(0.015, 12, 8), 'black', 0.066, -0.018, 0), tube(0.012, 0.07, 'steel', 0, 0, 0.04)]) bolt.add(m);
+  } else if (id === 'molotov') { // brown bottle, flame label and a knotted rag (game prop)
+    const profile = [[0, 0], [.036, 0], [.04, .006], [.04, .12], [.035, .14], [.018, .158], [.015, .165], [.015, .188]].map(([r, y]) => new THREE.Vector2(r, y));
+    const glass = add(new THREE.LatheGeometry(profile, 20), 'brown', 0, 0, -0.02); glass.material.roughness = 0.15;
+    for (const y of [.172, .18, .187]) ring(0.0158, 0.0022, 'brown', 0, y, -0.02, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.0408, 0.0408, 0.056, 16, 1, true, -0.8, 1.6), 'sign', 0, 0.075, -0.02);
+    const rag = (points, r, kind) => add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p))), 16, r, 8), kind, 0, 0, -0.02);
+    rag([[0, .175, 0], [-.008, .215, 0], [-.032, .218, 0], [-.05, .185, 0]], 0.012, 'cloth');
+    rag([[-.05, .185, 0], [-.058, .15, .006], [-.056, .122, .004]], 0.015, 'red');
+    rag([[-.056, .122, .004], [-.062, .09, 0], [-.052, .055, 0]], 0.018, 'cloth');
   } else if (id === 'scope') {
     tube(0.028, 0.14, 'black', 0, 0, 0); tube(0.04, 0.05, 'black', 0, 0, -0.09); ring(0.047, 0.006, 'steel', 0, 0, 0.078);
     tube(0.012, 0.03, 'steel', 0, 0.036, 0, 0); for (const z of [-0.045, 0.045]) box(0.02, 0.03, 0.018, 'steel', 0, -0.032, z);

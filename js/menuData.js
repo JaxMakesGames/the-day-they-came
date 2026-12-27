@@ -11,7 +11,7 @@ export function view({ screen, team, settings: s, inVR }) {
     ['arms', `ARM MOVEMENT: ${s.arms}`], ['mode', `MODE: ${s.mode === 'FLAG' ? 'CAPTURE THE FLAG' : '250 KILLS'}`], ['home', 'BACK']] };
   if (screen === 'help') return { title: 'HOW TO PLAY', lines: ['Left stick walk, right stick turn, A jump', 'Push and lift your hands to swing along',
     'Grip: climb    Right trigger: fire or throw', 'Left trigger: reload    X: change weapon', 'B or Y: menu    Grip: take flag    Left stick click: scope',
-    'Screen: WASD, click fire, right-click zoom', 'R reload, Q change, V scope, F flag'], buttons: [['home', 'BACK']] };
+    'Screen: WASD, click fire, right-click zoom', 'R reload, Q change, V scope, F flag', 'VR Molotov: hold trigger, swing, let go'], buttons: [['home', 'BACK']] };
   return { title: 'THE DAY THEY CAME', lines: ['VERSION BETA    Team: ' + teamName(team)], buttons: [
     ['play', 'PLAY', '#b8892f'], ['teams', 'CHOOSE TEAM'], ['settings', 'SETTINGS'], ['help', 'HOW TO PLAY'], ...(inVR ? [] : [['vr', 'ENTER VR', '#2a6f97']]), ['exit', 'EXIT']] };
 }

@@ -73,7 +73,17 @@ export function createScene() {
       puffs.push(s);
     }
   }
+  // a far-off flash on the horizon
+  const far = new THREE.Mesh(new THREE.SphereGeometry(14, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0, fog: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+  far.visible = false; scene.add(far);
+  let boom = 0, last = 0;
+  function explosion() {
+    const a = Math.random() * Math.PI * 2;
+    far.position.set(Math.cos(a) * 150, 8, Math.sin(a) * 150); boom = 0.6;
+  }
   function update(time) {
+    boom = Math.max(0, boom - Math.min(0.1, (time - last) / 1000)); last = time;
+    far.visible = boom > 0; far.material.opacity = boom;
     const t = time / 1000;
     if (t > flash + 0.25) flash = t + 6 + Math.random() * 10;
     if (sky) sky.intensity = t > flash ? 3 : 1.5;
@@ -83,5 +93,5 @@ export function createScene() {
       s.scale.setScalar(1.5 + rise * 0.2);
     }
   }
-  return { scene, update };
+  return { scene, update, explosion };
 }

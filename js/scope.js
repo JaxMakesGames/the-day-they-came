@@ -16,10 +16,11 @@ function createLens(parent, r, onTop) {
   flat(new THREE.PlaneGeometry(r * 0.012, r * 2), 0x000000, r * 0.02, 42);
   flat(new THREE.CircleGeometry(r * 0.028, 16), 0xff1010, r * 0.03, 43);
   // view: where to look from. null switches the glass off
-  function draw(renderer, scene, view) {
+  function draw(renderer, scene, view, fov = 14) {
     const map = view ? target.texture : null;
     if (glass.material.map !== map) { glass.material.map = map; glass.material.color.set(view ? 0xffffff : 0x1a2a33); glass.material.needsUpdate = true; }
     if (!view) return;
+    if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
     view.getWorldPosition(camera.position); view.getWorldQuaternion(camera.quaternion);
     const xr = renderer.xr.enabled, old = renderer.getRenderTarget();
     lens.visible = false; renderer.xr.enabled = false;
@@ -33,10 +34,10 @@ export function createScope() { // the 3D scope on the gun (VR)
   const group = model('scope');
   const lens = createLens(group, 0.042, false);
   lens.group.position.z = 0.079;
-  function render(renderer, scene, eye) {
+  function render(renderer, scene, eye, fov) {
     const at = lens.group.getWorldPosition(new THREE.Vector3());
     const near = group.visible && group.parent.visible && at.distanceTo(eye.getWorldPosition(new THREE.Vector3())) < 0.45;
-    lens.draw(renderer, scene, near ? group : null);
+    lens.draw(renderer, scene, near ? group : null, fov);
   }
   return { group, render };
 }
@@ -45,5 +46,5 @@ export function createSight(camera) { // right-click view on a computer screen
   const lens = createLens(camera, 0.14, true);
   lens.group.position.z = -0.35;
   lens.group.visible = false;
-  return { group: lens.group, render: (renderer, scene) => lens.draw(renderer, scene, camera) };
+  return { group: lens.group, render: (renderer, scene, fov) => lens.draw(renderer, scene, camera, fov) };
 }

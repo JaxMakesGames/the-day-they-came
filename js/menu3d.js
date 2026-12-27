@@ -46,14 +46,15 @@ export function createMenu(scene) {
   function drawShop({ inv, message }) {
     add(label([`WEAPON SHOP    COINS: ${inv.coins}`, message || `Armour ${shield(inv)}/50`, 'Inventory: ' + summary(inv)], 2.5, 0.36, 46, 'rgba(12,20,26,0.95)', 11), 0, 0.72, 0);
     ITEMS.forEach((item, i) => {
-      const x = (i % 4 - 1.5) * 0.64, y = i < 4 ? 0.26 : -0.4;
-      add(label([item.name, item.price + ' coins'], 0.6, 0.62, 40, 'rgba(30,48,58,0.95)', 11), x, y, -0.01);
+      const x = (i % 6 - 2.5) * 0.52, y = i < 6 ? 0.22 : -0.45;
+      add(label([item.name, `${item.price} coins  (have ${inv.owned[item.id] || 0})`, item.note || ' '], 0.5, 0.65, 34, 'rgba(30,48,58,0.95)', 11), x, y, -0.01);
       const shown = model(item.id);
-      shown.rotation.y = item.id === 'armour' ? 2.7 : 1.3;
-      shown.scale.setScalar(item.id === 'armour' ? 0.5 : item.id === 'rifle' ? 0.45 : 0.85);
+      if (item.id === 'sniper') { const sc = model('scope'); sc.position.set(0, 0.175, -0.08); shown.add(sc); }
+      shown.rotation.y = item.id === 'armour' ? 2.7 : item.id === 'molotov' ? 0 : 1.3;
+      shown.scale.setScalar({ sniper: 0.32, rifle: 0.45, armour: 0.45 }[item.id] || 0.8);
       shown.traverse((m) => { if (m.isMesh) { m.material.transparent = true; m.renderOrder = 15; } });
-      add(shown, x + (item.id === 'rifle' ? 0.07 : 0), y + 0.14, 0.14);
-      button('buy:' + item.id, 'BUY', inv.coins >= item.price ? '#2f8a46' : '#666666', x, y - 0.22, 0.46);
+      add(shown, x + (item.id === 'rifle' ? 0.07 : item.id === 'sniper' ? 0.07 : 0), y + 0.16, 0.14);
+      button('buy:' + item.id, 'BUY', inv.coins >= item.price ? '#2f8a46' : '#666666', x, y - 0.24, 0.4);
     });
     ['scope', 'armour', 'helmet'].forEach((id, i) => button('wear:' + id,
       `${id.toUpperCase()}: ${!inv.owned[id] ? '-' : inv.off[id] ? 'OFF' : 'ON'}`, '#37505e', (i - 1) * 0.72, -0.84, 0.68));

@@ -17,8 +17,8 @@ export function addStations(scene) {
       box(0.18, 3.2, 0.18, x, 1.6, 0, 0x6e4a2a);
       box(0.25, 0.25, 0.25, x, 2.2, 0.25, colour); // lamp
       // team statue: head, face, muzzle
-      box(0.6, 0.6, 0.5, x * 1.4, 1.3, 0, gorilla ? 0x33302e : 0xa57c4c);
-      box(0.4, 0.3, 0.1, x * 1.4, 1.25, 0.27, gorilla ? 0x6b5d54 : 0xd2a679);
+      box(0.6, 0.6, 0.5, x * 1.4, 1.3, 0, gorilla ? 0x24262b : 0xe6e2d8);
+      box(0.4, 0.3, 0.1, x * 1.4, 1.25, 0.27, gorilla ? 0x4a4340 : 0x8a6f68);
       box(gorilla ? 0.3 : 0.16, 0.14, gorilla ? 0.12 : 0.4, x * 1.4, 1.17, 0.4, gorilla ? 0x1c1c1a : 0xd23b3b);
       box(0.3, 1, 0.3, x * 1.4, 0.5, 0, colour);
     }

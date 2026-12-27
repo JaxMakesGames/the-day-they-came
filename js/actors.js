@@ -2,8 +2,9 @@
 import * as THREE from 'three';
 import { model, flagModel } from './models.js';
 import { createScope } from './scope.js';
+import { SPECIES } from './species.js';
 const lambert = (color) => new THREE.MeshLambertMaterial({ color });
-const FUR = { gorillas: 0x33302e, baboons: 0xa57c4c }, SKIN = { gorillas: 0x6b5d54, baboons: 0xd2a679 };
+const FUR = { gorillas: 0x33302e, baboons: 0xe6e2d8 }, SKIN = { gorillas: 0x6b5d54, baboons: 0x8a6f68 };
 
 export function createAvatar(controls) {
   const { rig, camera, hands } = controls;
@@ -39,15 +40,13 @@ export function createAvatar(controls) {
   const scope = createScope(), vest = model('armour'), helmet = model('helmet');
   rig.add(vest, helmet); gun.add(scope.group);
   let anim = null;
-  for (const [id, parts] of Object.entries({
-    pistol: [[0.05, 0.07, 0.22, 0, 0.09, -0.08, 0x999999], [0.045, 0.13, 0.06, 0, 0.01, 0, 0x444444]],
-    rifle: [[0.07, 0.09, 0.45, 0, 0.09, -0.12, 0x707780], [0.03, 0.03, 0.3, 0, 0.1, -0.48, 0x222222], [0.05, 0.16, 0.07, 0, -0.02, -0.18, 0x222222], [0.06, 0.09, 0.2, 0, 0.07, 0.18, 0x8a5a30]],
-    grenade: [[0.11, 0.13, 0.11, 0, 0.1, -0.03, 0x667a35], [0.04, 0.05, 0.04, 0, 0.19, -0.03, 0xbbbbbb]] })) {
+  for (const id of ['pistol', 'rifle', 'sniper', 'grenade', 'molotov']) {
     const g = model(id); gun.add(g); models[id] = g;
   }
-  mags.pistol = models.pistol.userData.mag; mags.rifle = models.rifle.userData.mag;
+  mags.pistol = models.pistol.userData.mag; mags.rifle = models.rifle.userData.mag; mags.sniper = models.sniper.userData.mag;
+  const bolt = models.sniper.userData.bolt;
   const pin = models.grenade.userData.pin;
-  const play = (type) => { anim = { type, t: 0, dur: type === 'reload' ? 1.2 : 0.45 }; };
+  const play = (type) => { anim = { type, t: 0, dur: type === 'reload' ? 1.2 : type === 'bolt' ? 1.4 : 0.45 }; };
 
   const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 384;
   const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
@@ -60,13 +59,17 @@ export function createAvatar(controls) {
     vest.visible = !!wear.armour; helmet.visible = !!wear.helmet;
     vest.position.set(0, -0.5, 0.06).applyAxisAngle(up, look).add(camera.position); vest.rotation.y = look;
     helmet.position.set(0, 0.11, 0.02).applyAxisAngle(up, look).add(camera.position); helmet.rotation.y = look;
-    scope.group.visible = !!wear.scope && (weapon === 'rifle' || weapon === 'pistol');
-    scope.group.position.set(0, weapon === 'rifle' ? 0.215 : 0.175, weapon === 'rifle' ? -0.08 : -0.03);
+    scope.group.visible = !!wear.scope && (['rifle', 'pistol', 'sniper'].includes(weapon));
+    scope.group.position.set(0, weapon === 'pistol' ? 0.175 : weapon === 'sniper' ? 0.175 : 0.215, weapon === 'pistol' ? -0.03 : -0.08);
     if (anim && (anim.t += dt) >= anim.dur) anim = null;
     const p = anim ? anim.t / anim.dur : 0, drop = p < 0.5 ? p * 2 : (1 - p) * 2;
     if (anim?.type === 'pin') weapon = 'grenade';
     const right = hands.find((h) => h.side > 0)?.local;
-    if (mags.pistol) { mags.pistol.position.y = 0; mags.rifle.position.y = 0; pin.position.x = 0; }
+    if (mags.pistol) { mags.pistol.position.y = 0; mags.rifle.position.y = 0; mags.sniper.position.y = 0; pin.position.x = 0; }
+    // bolt: lift, pull back, push forward, close
+    const stage = anim?.type === 'bolt' ? p : 0, lifted = Math.min(1, stage * 5, (1 - stage) * 5);
+    const pulled = Math.max(0, Math.min(1, (stage - 0.2) * 4, (0.8 - stage) * 4));
+    if (bolt?.rotation) { bolt.rotation.z = lifted * 1.1; bolt.position.z = 0.01 + pulled * 0.08; }
     if (anim?.type === 'reload' && mags[weapon]) mags[weapon].position.y -= drop * 0.25;
     if (anim?.type === 'pin' && p > 0.5) pin.position.x = -(p - 0.5) * 0.5;
     fur.color.set(FUR[team]); skin.color.set(SKIN[team]);
@@ -115,20 +118,38 @@ export function createAvatar(controls) {
 }
 
 export function createArmy(scene) {
-  const PARTS = [ // w, h, d, x, y, z, colour type
-    [0.7, 0.65, 0.4, 0, 0.95, 0, 'fur'], [0.42, 0.38, 0.38, 0, 1.48, 0.03, 'fur'], [0.28, 0.2, 0.08, 0, 1.44, 0.25, 'skin'],
-    [0.18, 0.85, 0.2, -0.47, 0.75, 0.1, 'fur'], [0.18, 0.85, 0.2, 0.47, 0.75, 0.1, 'fur'], [0.22, 0.62, 0.24, -0.2, 0.31, 0, 'fur'],
-    [0.22, 0.62, 0.24, 0.2, 0.31, 0, 'fur'], [0.72, 0.14, 0.42, 0, 1.15, 0, 'team'], [0.08, 0.1, 0.6, 0.4, 0.8, 0.4, 'gun']];
-  const cube = new THREE.BoxGeometry(1, 1, 1), material = lambert(0xffffff);
-  const meshes = PARTS.map(() => { const m = new THREE.InstancedMesh(cube, material, 100); m.frustumCulled = false; scene.add(m); return m; });
-  const body = new THREE.Object3D(), part = new THREE.Object3D(), color = new THREE.Color();
+  // each species is merged into three shapes (body, arm, leg), so 100 bots cost few draw calls
+  const merge = (parts, mirror) => {
+    const pos = [], nor = [], col = [], c = new THREE.Color();
+    for (const [shape, w, h, d, x, y, z, color, tilt = 0] of parts) {
+      let geo = shape === 'ball' ? new THREE.SphereGeometry(0.5, 8, 6) : shape === 'rod' ? new THREE.CylinderGeometry(0.5, 0.4, 1, 7) : new THREE.BoxGeometry(1, 1, 1);
+      geo = geo.toNonIndexed();
+      geo.scale(w, h, d); geo.rotateX(tilt); geo.translate(x * mirror, y, z);
+      pos.push(...geo.attributes.position.array); nor.push(...geo.attributes.normal.array);
+      c.set(color);
+      for (let i = 0; i < geo.attributes.position.count; i++) col.push(c.r, c.g, c.b);
+    }
+    const out = new THREE.BufferGeometry();
+    for (const [name, list] of [['position', pos], ['normal', nor], ['color', col]]) out.setAttribute(name, new THREE.Float32BufferAttribute(list, 3));
+    return out;
+  };
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const kinds = Object.entries(SPECIES).map(([team, s]) => {
+    const make = (geo) => { const m = new THREE.InstancedMesh(geo, material, 50); m.frustumCulled = false; scene.add(m); return m; };
+    return { team, s, body: make(merge(s.body, 1)), arms: [-1, 1].map((i) => make(merge(s.arm, i))), legs: [-1, 1].map((i) => make(merge(s.leg, i))) };
+  });
+  const body = new THREE.Object3D(), part = new THREE.Object3D();
   body.add(part);
+  const thrown = ['grenade', 'molotov'].map((kind) => {
+    const m = new THREE.InstancedMesh(new THREE.SphereGeometry(kind === 'grenade' ? 0.12 : 0.15, 8, 6), lambert(kind === 'grenade' ? 0x6a6142 : 0xff8a20), 16);
+    m.frustumCulled = false; m.count = 0; scene.add(m); return [kind, m];
+  });
   const lines = new Float32Array(40 * 6), geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(lines, 3));
   const tracers = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0xffd966 }));
   tracers.frustumCulled = false; scene.add(tracers);
   const life = new Array(40).fill(0);
-  let next = 0, painted = null, time = 0;
+  let next = 0, time = 0;
   const nade = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), lambert(0x667a35));
   const blast = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true, opacity: 0.5, depthWrite: false }));
   nade.visible = blast.visible = false; scene.add(nade, blast);
@@ -150,26 +171,71 @@ export function createArmy(scene) {
   function update(match, dt) {
     time += dt;
     placeFlags(match);
-    match.units.forEach((u, i) => {
-      if (painted !== match) PARTS.forEach((p, n) => meshes[n].setColorAt(i, color.set(
-        p[6] === 'fur' ? FUR[u.team] : p[6] === 'skin' ? SKIN[u.team] : p[6] === 'gun' ? 0x222222 : u.team === 'gorillas' ? 0x3fae5a : 0xc8402f)));
-      body.position.set(u.x, u.y, u.z); body.rotation.y = u.dir;
-      body.scale.setScalar(u.isPlayer || u.dead ? 0 : 1);
-      const swing = u.sees ? 0 : Math.sin(time * 9 + u.id) * 0.18;
-      PARTS.forEach((p, n) => {
-        part.position.set(p[3], p[4], p[5] + (n === 5 ? swing : n === 6 ? -swing : 0));
-        part.scale.set(p[0], p[1], p[2]);
-        body.updateMatrixWorld(true);
-        meshes[n].setMatrixAt(i, part.matrixWorld);
+    fire(match.fires);
+    for (const k of kinds) {
+      match.units.filter((u) => u.team === k.team).forEach((u, i) => {
+        body.position.set(u.x, u.y, u.z); body.rotation.y = u.dir;
+        body.scale.setScalar(u.isPlayer || u.dead ? 0 : 1);
+        const swing = u.sees ? 0 : Math.sin(time * 9 + u.id) * 0.4;
+        const put = (mesh, x, y, tilt) => {
+          part.position.set(x, y, 0); part.rotation.set(tilt, 0, 0);
+          body.updateMatrixWorld(true);
+          mesh.setMatrixAt(i, part.matrixWorld);
+        };
+        put(k.body, 0, 0, 0);
+        const w = u.throwing ? 1 - Math.max(0, u.throwing.t) / 0.6 : 0; // arm goes back, then over
+        for (const n of [0, 1]) {
+          const side = n ? 1 : -1;
+          put(k.arms[n], side * k.s.shoulder[0], k.s.shoulder[1], u.throwing && n === 1 ? (w < 0.7 ? w * 4.2 : 2.9 - (w - 0.7) * 14) : swing * side);
+          put(k.legs[n], side * k.s.hip[0], k.s.hip[1], -swing * side);
+        }
       });
-    });
-    for (const m of meshes) { m.instanceMatrix.needsUpdate = true; if (painted !== match && m.instanceColor) m.instanceColor.needsUpdate = true; }
-    painted = match;
+      for (const m of [k.body, ...k.arms, ...k.legs]) m.instanceMatrix.needsUpdate = true;
+    }
+    for (const [kind, m] of thrown) {
+      const list = match.projectiles.filter((p) => p.kind === kind);
+      list.slice(0, 16).forEach((p, i) => { part.position.set(p.x, p.y, p.z); part.rotation.set(0, 0, 0); part.updateMatrix(); m.setMatrixAt(i, part.matrix); });
+      m.count = Math.min(16, list.length); m.instanceMatrix.needsUpdate = true;
+    }
     for (let i = 0; i < 40; i++) if (life[i] > 0 && (life[i] -= dt) <= 0) lines.fill(0, i * 6, i * 6 + 6);
     geometry.attributes.position.needsUpdate = true;
     if (blast.visible && (blast.userData.t -= dt) <= 0) blast.visible = false;
     if (blast.visible) blast.scale.setScalar(5 * (1 - blast.userData.t / 0.35));
   }
   const explode = (at) => { blast.position.set(at.x, at.y, at.z); blast.userData.t = 0.35; blast.visible = true; };
-  return { update, tracer, explode, nade };
+  const bottle = model('molotov'); bottle.visible = false; scene.add(bottle);
+  const wick = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.08, 8), new THREE.MeshBasicMaterial({ color: 0xff9a22 }));
+  wick.position.set(-0.03, 0.26, -0.02); bottle.add(wick);
+  // fire effect: three instanced meshes, whatever the number of fires
+  const glow = (geo, color, opacity, count, blend) => {
+    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, blending: blend || THREE.NormalBlending }), count);
+    mesh.frustumCulled = false; mesh.count = 0; scene.add(mesh); return mesh;
+  };
+  const flames = glow(new THREE.ConeGeometry(0.28, 1, 6), 0xff7a18, 0.8, 168, THREE.AdditiveBlending);
+  const smoke = glow(new THREE.SphereGeometry(0.45, 8, 6), 0x2a2a2e, 0.35, 70);
+  const floor = new THREE.CircleGeometry(1, 20); floor.rotateX(-Math.PI / 2);
+  const scorch = glow(floor, 0xb83a08, 0.45, 7, THREE.AdditiveBlending);
+  const dummy = new THREE.Object3D();
+  function fire(fires) {
+    let nf = 0, ns = 0;
+    const put = (mesh, n, x, y, z, sx, sy) => {
+      dummy.position.set(Math.max(-42, Math.min(31, x)), y, Math.max(-70, Math.min(70, z)));
+      dummy.scale.set(sx, sy, sx); dummy.updateMatrix(); mesh.setMatrixAt(n, dummy.matrix);
+    };
+    fires.forEach((f, i) => {
+      const spread = Math.min(1, (8 - f.t) * 1.5), fade = Math.min(1, f.t / 1.5);
+      put(scorch, i, f.x, f.y + 0.05, f.z, f.radius * spread, 1);
+      for (let k = 0; k < 24; k++) {
+        const a = k * 2.4, r = Math.sqrt((k + 0.5) / 24) * f.radius * spread, h = (0.6 + 0.35 * Math.sin(time * 11 + k * 1.7)) * fade;
+        put(flames, nf++, f.x + Math.cos(a) * r, f.y + h / 2, f.z + Math.sin(a) * r, fade, h);
+      }
+      for (let k = 0; k < 10; k++) {
+        const rise = (time * 0.7 + k * 0.37) % 1, a = k * 2.4;
+        put(smoke, ns++, f.x + Math.cos(a) * spread * 1.8, f.y + 0.8 + rise * 3.5, f.z + Math.sin(a) * spread * 1.8, (0.5 + rise * 1.5) * fade, (0.5 + rise * 1.5) * fade);
+      }
+    });
+    flames.count = nf; smoke.count = ns; scorch.count = fires.length;
+    for (const mesh of [flames, smoke, scorch]) mesh.instanceMatrix.needsUpdate = true;
+  }
+  return { update, tracer, explode, nade, bottle, fire };
 }
