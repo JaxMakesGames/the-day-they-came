@@ -4,8 +4,8 @@ import { model, flagModel } from './models.js';
 import { createScope } from './scope.js';
 import { SPECIES } from './species.js';
 import { BOUNDS } from './world.js';
+import { TEAMS, TEAM, PER_TEAM } from './teams.js';
 const lambert = (color) => new THREE.MeshLambertMaterial({ color });
-const FUR = { gorillas: 0x33302e, baboons: 0xe6e2d8 }, SKIN = { gorillas: 0x6b5d54, baboons: 0x8a6f68 };
 
 // Merge coloured parts into one shape: [shape, w, h, d, x, y, z, colour, rx, ry, rz]
 export function mergeParts(parts, mirror = 1) {
@@ -25,7 +25,7 @@ export function mergeParts(parts, mirror = 1) {
 }
 export function createAvatar(controls) {
   const { rig, camera, hands } = controls;
-  const fur = lambert(FUR.gorillas), skin = lambert(SKIN.gorillas), up = new THREE.Vector3(0, 1, 0);
+  const fur = lambert(TEAM.gorillas.fur), skin = lambert(TEAM.gorillas.skin), up = new THREE.Vector3(0, 1, 0);
   const add = (parent, geometry, material, x = 0, y = 0, z = 0) => {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(x, y, z); mesh.frustumCulled = false; parent.add(mesh); return mesh;
@@ -89,7 +89,7 @@ export function createAvatar(controls) {
     if (bolt?.rotation) { bolt.rotation.z = lifted * 1.1; bolt.position.z = 0.01 + pulled * 0.08; }
     if (anim?.type === 'reload' && mags[weapon]) mags[weapon].position.y -= drop * 0.25;
     if (anim?.type === 'pin' && p > 0.5) pin.position.x = -(p - 0.5) * 0.5;
-    fur.color.set(FUR[team]); skin.color.set(SKIN[team]);
+    fur.color.set(TEAM[team].fur); skin.color.set(TEAM[team].skin);
     const head = camera.position, yaw = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ').y;
     gun.visible = false;
     hands.forEach((h, i) => {
@@ -127,8 +127,13 @@ export function createAvatar(controls) {
       shown = text;
       const c = canvas.getContext('2d');
       c.fillStyle = 'rgba(8,16,22,0.92)'; c.fillRect(0, 0, 512, 384);
-      c.fillStyle = '#fff2cc'; c.font = 'bold 40px Arial';
-      lines.forEach((line, i) => c.fillText(line, 20, 52 + i * 60, 470));
+      const gap = Math.min(60, 360 / lines.length);
+      c.font = `bold ${Math.round(gap * 0.72)}px Arial`;
+      lines.forEach((line, i) => {
+        const team = TEAMS.find((t) => line.startsWith(TEAM[t].name)); // each score in its team colour
+        c.fillStyle = team ? '#' + TEAM[team].color.toString(16).padStart(6, '0') : '#fff2cc';
+        c.fillText(line, 16, gap * (i + 0.85), 482);
+      });
       texture.needsUpdate = true;
     }
   }
@@ -140,7 +145,7 @@ export function createArmy(scene) {
   const merge = mergeParts;
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
   const kinds = Object.entries(SPECIES).map(([team, s]) => {
-    const make = (geo) => { const m = new THREE.InstancedMesh(geo, material, 50); m.frustumCulled = false; scene.add(m); return m; };
+    const make = (geo) => { const m = new THREE.InstancedMesh(geo, material, PER_TEAM); m.frustumCulled = false; scene.add(m); return m; };
     return { team, s, body: make(merge(s.body, 1)), arms: [-1, 1].map((i) => make(merge(s.arm, i))), legs: [-1, 1].map((i) => make(merge(s.leg, i))) };
   });
   const body = new THREE.Object3D(), part = new THREE.Object3D();
@@ -165,8 +170,44 @@ export function createArmy(scene) {
   const blast = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true, opacity: 0.5, depthWrite: false }));
   nade.visible = blast.visible = false; scene.add(nade, blast);
 
-  const flags = { gorillas: flagModel(0x35d060), baboons: flagModel(0xf0402c) };
-  scene.add(flags.gorillas, flags.baboons);
+  // words on a dark plate with a stripe in the team colour
+  const plate = (text, team) => {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = 'rgba(8,12,18,.78)'; g.fillRect(0, 0, 256, 64);
+    g.fillStyle = TEAM[team].css; g.fillRect(0, 48, 256, 16); g.fillRect(0, 0, 14, 64);
+    g.fillStyle = '#fff'; g.font = 'bold 34px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 134, 25, 232);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  };
+  const flags = Object.fromEntries(TEAMS.map((team) => [team, flagModel(team)]));
+  // a marker above every flag that grows with distance, so the objective can be found
+  const markers = Object.fromEntries(TEAMS.map((team) => {
+    const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: plate(TEAM[team].one + ' FLAG', team), transparent: true, fog: false, depthTest: false }));
+    m.renderOrder = 6; scene.add(m); return [team, m];
+  }));
+  scene.add(...Object.values(flags));
+  // team name above every fighter: one batch per team
+  const tagShape = new THREE.PlaneGeometry(0.72, 0.18), tag = new THREE.Object3D();
+  const names = Object.fromEntries(TEAMS.map((team) => {
+    const m = new THREE.InstancedMesh(tagShape, new THREE.MeshBasicMaterial({ map: plate(TEAM[team].name, team), transparent: true, depthWrite: false }), PER_TEAM);
+    m.frustumCulled = false; m.count = 0; scene.add(m); return [team, m];
+  }));
+  function tags(match, eye, yaw) {
+    for (const team of TEAMS) {
+      let n = 0;
+      for (const u of match.units) {
+        const d = Math.hypot(u.x - eye.x, u.z - eye.z);
+        if (u.team !== team || u.isPlayer || u.dead || u.vehicle || d > 55 || d < 3) continue;
+        tag.position.set(u.x, u.y + (team === 'sprigs' ? 2.28 : 2.2), u.z); tag.rotation.set(0, yaw, 0);
+        tag.scale.setScalar(Math.max(0.5, Math.min(2.2, d / 16))); tag.updateMatrix();
+        names[team].setMatrixAt(n++, tag.matrix);
+      }
+      names[team].count = n; names[team].instanceMatrix.needsUpdate = true;
+      const f = match.flags[team], marker = markers[team], d = Math.hypot(f.x - eye.x, f.z - eye.z), size = Math.max(1, d / 16);
+      marker.visible = match.mode === 'FLAG' && d > 4;
+      marker.position.set(f.x, f.y + 3.1 + size * 0.25, f.z); marker.scale.set(1.4 * size, 0.35 * size, 1);
+    }
+  }
   function placeFlags(match) {
     for (const [team, mesh] of Object.entries(flags)) {
       const f = match.flags[team], c = f.carrier;
@@ -185,9 +226,13 @@ export function createArmy(scene) {
     fire(match.fires);
     for (const k of kinds) {
       match.units.filter((u) => u.team === k.team).forEach((u, i) => {
-        body.position.set(u.x, u.y, u.z); body.rotation.y = u.dir;
+        // each kind moves in its own way: sprigs hop with flapping ears and feet, apes lean in and sway as they lope
+        const moving = !u.sees, hop = k.s.anim === 'hop', lope = k.s.anim === 'lope';
+        body.position.set(u.x, u.y + (hop && moving ? Math.abs(Math.sin(time * 7 + u.id)) * 0.28 : 0), u.z);
+        body.rotation.set(lope && moving ? 0.22 : 0, u.dir, lope && moving ? Math.sin(time * 6 + u.id) * 0.12 : hop ? Math.sin(time * 3.5 + u.id) * 0.06 : 0, 'YXZ');
         body.scale.setScalar(u.isPlayer || u.dead || u.vehicle ? 0 : 1);
-        const swing = u.sees ? 0 : Math.sin(time * 9 + u.id) * 0.4;
+        const swing = !moving ? 0 : hop ? 0 : Math.sin(time * (lope ? 6 : 9) + u.id) * (lope ? 0.7 : 0.4);
+        const tuck = hop && moving ? Math.abs(Math.sin(time * 7 + u.id)) * 0.7 : 0;
         const put = (mesh, x, y, tilt, inward = 0, z = 0) => {
           part.position.set(x, y, z); part.rotation.set(tilt, 0, inward);
           body.updateMatrixWorld(true);
@@ -200,7 +245,7 @@ export function createArmy(scene) {
           // both hands forward on the gun; the throwing arm swings overhead
           const throwing = u.throwing && n === 1;
           put(k.arms[n], side * k.s.shoulder[0], k.s.shoulder[1], throwing ? (w < 0.7 ? w * 4.2 : 2.9 - (w - 0.7) * 14) : -1.25, throwing ? 0 : -side * 0.35);
-          put(k.legs[n], side * k.s.hip[0], k.s.hip[1], -swing * side);
+          put(k.legs[n], side * k.s.hip[0], k.s.hip[1], -swing * side - tuck);
         }
       });
       for (const m of [k.body, ...k.arms, ...k.legs]) m.instanceMatrix.needsUpdate = true;
@@ -209,8 +254,9 @@ export function createArmy(scene) {
       let n = 0;
       for (const u of match.units) {
         if (u.isPlayer || u.dead || u.vehicle || u.weapon !== kind) continue;
-        body.position.set(u.x, u.y, u.z); body.rotation.y = u.dir; body.scale.setScalar(1);
-        part.position.set(0.12, 1.14, 0.75); part.rotation.set(u.reload > 0 ? 0.7 : 0, 0, u.reload > 0 ? 0.5 : 0);
+        body.position.set(u.x, u.y, u.z); body.rotation.set(0, u.dir, 0); body.scale.setScalar(1);
+        const grip = SPECIES[u.team].gun;
+        part.position.set(grip?.[0] ?? 0.12, grip?.[1] ?? 1.14, grip?.[2] ?? 0.75); part.rotation.set(u.reload > 0 ? 0.7 : 0, 0, u.reload > 0 ? 0.5 : 0);
         body.updateMatrixWorld(true);
         mesh.setMatrixAt(n++, part.matrixWorld);
       }
@@ -261,5 +307,5 @@ export function createArmy(scene) {
     flames.count = nf; smoke.count = ns; scorch.count = fires.length;
     for (const mesh of [flames, smoke, scorch]) mesh.instanceMatrix.needsUpdate = true;
   }
-  return { update, tracer, explode, nade, bottle, fire };
+  return { update, tags, tracer, explode, nade, bottle, fire };
 }

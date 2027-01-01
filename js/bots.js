@@ -1,15 +1,17 @@
 // The 50 v 50 battle and Capture the Flag. No graphics, so matches can be simulated.
 import { createFleet, updateVehicles, enter, damage } from './vehicles.js';
-import { BASES, BOUNDS, boxesNear, terrain, floorAt, step } from './world.js';
-export const TARGET = 250, CAPTURES = 5;
-const TEAMS = ['gorillas', 'baboons'], other = (t) => (t === 'gorillas' ? 'baboons' : 'gorillas');
-const LANES = [-30, -22, -14, -6, 4, 12, 22];
+import { BOUNDS, boxesNear, terrain, floorAt, step } from './world.js';
+import { TEAMS, TEAM, PER_TEAM, local } from './teams.js';
+export const TARGET = 100, CAPTURES = 5;
+// no alliances: everyone who is not on your own team is an enemy
+const LANES = [-36, -24, -12, 0, 12, 24, 36]; // how far to the side of the straight route each bot likes to go
+const each = (value) => Object.fromEntries(TEAMS.map((t) => [t, value()]));
 export const GUNS = { rifle: { dmg: 10, mag: 20, wait: 0.9, range: 32 }, pistol: { dmg: 12, mag: 10, wait: 1.2, range: 24 }, sniper: { dmg: 55, mag: 5, wait: 6, range: 70 } };
 export function muzzle(u) {
   const f = u.weapon === 'sniper' ? 1.75 : u.weapon === 'rifle' ? 1.4 : 1.05;
   return { x: u.x + Math.sin(u.dir) * f + Math.cos(u.dir) * 0.12, y: u.y + 1.18, z: u.z + Math.cos(u.dir) * f - Math.sin(u.dir) * 0.12 };
 }
-export const flagHome = (team) => ({ x: -10, z: BASES[team].z * 0.97 });
+export const flagHome = (team) => local(team, 2, 6);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
 export function canSee(a, b) {
@@ -23,36 +25,41 @@ export function canSee(a, b) {
 }
 
 export function createMatch(team, rnd = Math.random, mode = 'FLAG') {
-  const m = { mode, score: { gorillas: 0, baboons: 0 }, caps: { gorillas: 0, baboons: 0 }, flags: {}, winner: null, over: 0, events: [], units: [], fires: [], projectiles: [], nextThrow: { gorillas: 0, baboons: 0 },
-    escorts: { gorillas: { of: null, list: [] }, baboons: { of: null, list: [] } } };
-  for (const side of TEAMS) for (let i = 0; i < 50; i++)
-    m.units.push({ team: side, isPlayer: side === team && i === 0, skill: 0.25 + rnd() * 0.45, id: m.units.length,
-      role: ['attack', 'defend', 'patrol', 'support', 'patrol', 'defend', 'support', 'patrol'][i % 8], lane: LANES[(i * 3) % 7] });
+  const m = { mode, score: each(() => 0), caps: each(() => 0), flags: {}, winner: null, over: 0, events: [], units: [], fires: [], projectiles: [], nextThrow: each(() => 0),
+    escorts: each(() => ({ of: null, list: [] })) };
+  for (const side of TEAMS) {
+    const enemies = TEAMS.filter((t) => t !== side);
+    for (let i = 0; i < PER_TEAM; i++)
+      m.units.push({ team: side, isPlayer: side === team && i === 0, skill: 0.25 + rnd() * 0.45, id: m.units.length,
+        role: ['attack', 'defend', 'patrol', 'support', 'attack', 'defend', 'support', 'patrol'][i % 8], lane: LANES[(i * 3) % 7],
+        mark: enemies[(i >> 2) % enemies.length] }); // which enemy this one goes after
+  }
   m.player = m.units.find((u) => u.isPlayer);
   const say = (text) => m.events.push({ type: 'flag', text });
   const sendHome = (f) => { const h = flagHome(f.team); Object.assign(f, { x: h.x, z: h.z, y: floorAt(h.x, h.z, 0), carrier: null, home: true, timer: 0 }); };
   for (const t of TEAMS) sendHome(m.flags[t] = { team: t });
 
   m.spawn = (u) => {
-    const b = BASES[u.team], inward = -Math.sign(b.z);
-    const x = u.isPlayer ? b.x : b.x + (rnd() - 0.5) * 26, z = u.isPlayer ? b.z : b.z + inward * (rnd() * 7 - 2);
+    const beside = (rnd() - 0.5) * 20; // leave a little room round the player's own spawn point
+    const { x, z } = u.isPlayer ? local(u.team, 0, 0) : local(u.team, rnd() * 6 - 4, beside + Math.sign(beside) * 2.5);
     Object.assign(u, { x, z, y: floorAt(x, z, 0), vy: 0, grounded: true, hp: 150, shield: u.isPlayer ? u.shield || 0 : rnd() < 0.3 ? 25 : 0,
       weapon: u.id % 8 === 1 ? 'sniper' : u.id % 4 === 2 ? 'pistol' : 'rifle', rounds: 0, reload: 0, vehicle: null, claim: null, dead: 0, safe: 2.5, cool: rnd(), nades: u.id % 2 ? 2 : 0, mollies: u.id % 5 === 0 ? 1 : 0, throwing: null, throwAt: Math.max(u.throwAt || 0, (m.time || 0) + 4 + rnd() * 10), think: rnd() * 0.6, target: null, sees: false, dir: 0, side: 0, acc: 0, goal: null });
   };
   m.pickUp = (u) => {
-    const f = m.flags[other(u.team)];
-    if (u.dead || u.vehicle || f.carrier || m.over || m.mode !== 'FLAG' || dist(u, f) > 1.8) return false;
+    if (u.dead || u.vehicle || m.over || m.mode !== 'FLAG' || m.carrying(u)) return false;
+    const f = TEAMS.filter((t) => t !== u.team).map((t) => m.flags[t]).find((f) => !f.carrier && dist(u, f) <= 1.8);
+    if (!f) return false;
     f.carrier = u; f.home = false;
-    say(`${u.team.toUpperCase()} TOOK THE ${f.team.toUpperCase().slice(0, -1)} FLAG`);
+    say(`${TEAM[u.team].name} TOOK THE ${TEAM[f.team].one} FLAG`);
     return true;
   };
   // bombs and blown-up vehicles: everyone nearby, whatever their armour or team
   m.eliminate = (u, by) => {
     if (u.dead || u.safe > 0 || u.vehicle) return;
     u.shield = 0;
-    m.hurt(u, 9999, by && by.team !== u.team ? by : { team: other(u.team) });
+    m.hurt(u, 9999, by && by.team !== u.team ? by : { team: null }); // your own bomb earns nobody a point
   };
-  m.carrying = (u) => m.flags[other(u.team)].carrier === u;
+  m.carrying = (u) => TEAMS.some((t) => m.flags[t].carrier === u);
   function win(t) { m.winner = t; m.over = 8; m.events.push({ type: 'win', team: t }); }
   m.hurt = (u, amount, by) => {
     if (u.dead || u.safe > 0 || m.over || u.vehicle || u.team === by.team) return false;
@@ -61,14 +68,16 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG') {
     if (u.isPlayer) m.events.push({ type: 'hurt' });
     if (u.hp > 0) return false;
     u.hp = 0; u.dead = 4;
-    const f = m.flags[by.team];
-    if (f.carrier === u) { f.carrier = null; f.y = floorAt(u.x, u.z, u.y); f.timer = 20; }
+    for (const t of TEAMS) { // a carried flag drops where its carrier fell
+      const f = m.flags[t];
+      if (f.carrier === u) { f.carrier = null; f.y = floorAt(u.x, u.z, u.y); f.timer = 20; }
+    }
     if (u.role === 'attack') { // someone else takes over the attack
       const next = m.units.find((o) => o.team === u.team && o.role === 'patrol' && !o.dead && !o.isPlayer);
       if (next) { next.role = 'attack'; u.role = 'patrol'; }
     }
     m.events.push({ type: 'kill', victim: u, by });
-    if (++m.score[by.team] >= TARGET && m.mode === 'KILLS') win(by.team);
+    if (by.team && ++m.score[by.team] >= TARGET && m.mode === 'KILLS') win(by.team);
     return true;
   };
   // Molotov game effect: a short-lived damage circle that stays inside the map
@@ -128,7 +137,7 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG') {
   // exactly five helpers for whoever carries the flag; replaced if they fall
   function escorts() {
     for (const team of TEAMS) {
-      const c = m.flags[other(team)].carrier, e = m.escorts[team];
+      const c = TEAMS.map((t) => m.flags[t].carrier).find((u) => u?.team === team) || null, e = m.escorts[team];
       if (e.of !== c) { e.of = c; e.list = []; }
       if (!c) continue;
       e.list = e.list.filter((u) => !u.dead);
@@ -144,12 +153,12 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG') {
         f.x = c.x; f.y = c.y; f.z = c.z;
         if (dist(c, flagHome(c.team)) < 3.5) {
           sendHome(f); m.caps[c.team]++;
-          say(`${c.team.toUpperCase()} SCORE! ${m.caps[c.team]}/${CAPTURES}`);
+          say(`${TEAM[c.team].name} SCORE! ${m.caps[c.team]}/${CAPTURES}`);
           if (m.caps[c.team] >= CAPTURES) win(c.team);
         }
       } else if (!f.home) {
         const friend = m.units.some((u) => u.team === t && !u.dead && dist(u, f) < 1.8);
-        if (friend || (f.timer -= dt) <= 0) { sendHome(f); say(`${t.toUpperCase()} FLAG RETURNED`); }
+        if (friend || (f.timer -= dt) <= 0) { sendHome(f); say(`${TEAM[t].one} FLAG RETURNED`); }
       }
     }
   }
@@ -164,40 +173,43 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG') {
     u.sees = !!best && dist(u, best) < GUNS[u.weapon].range && canSee(u, best);
   }
   function goal(u) {
-    const mine = m.flags[u.team], theirs = m.flags[other(u.team)];
-    if (theirs.carrier === u) return flagHome(u.team);
+    const mine = m.flags[u.team];
+    if (m.carrying(u)) return flagHome(u.team);
     if (u.claim) return { x: u.claim.x, z: u.claim.z, escort: true };
     const bomb = m.bombs.find((b) => dist(u, b.to) < 12); // run out of the red ring
     if (bomb) return { x: u.x + (u.x - bomb.to.x) * 4 + 0.1, z: u.z + (u.z - bomb.to.z) * 4, escort: true };
     const esc = m.escorts[u.team], i = esc.list.indexOf(u);
     if (i >= 0) return { x: esc.of.x + Math.cos(i * 1.26) * 2.5, z: esc.of.z + Math.sin(i * 1.26) * 2.5, escort: true };
-    if (u.role === 'attack' && !theirs.carrier) return theirs;
-    if (!mine.home && (u.role === 'defend' || dist(u, mine) < 30)) return mine.carrier || mine;
-    if (u.role === 'support' && !theirs.carrier) {
+    if (!mine.home && (u.role === 'defend' || dist(u, mine) < 40)) return mine.carrier || mine;
+    // go after the chosen enemy flag; if someone already has it, pick another
+    let theirs = m.flags[u.mark];
+    if (theirs.carrier) theirs = TEAMS.map((t) => m.flags[t]).find((f) => f.team !== u.team && !f.carrier) || theirs;
+    if (u.role === 'attack') return theirs.carrier?.team === u.team ? theirs.carrier : theirs;
+    if (u.role === 'support') {
       const attackers = m.units.filter((o) => o.team === u.team && o.role === 'attack' && !o.dead);
       const c = attackers[u.id % (attackers.length || 1)];
       if (c && c !== u) return { x: c.x + (u.id % 7) - 3, z: c.z + (u.id % 5) - 2 };
     }
-    if (!u.goal || dist(u, u.goal) < 3) { // guards roam their base, patrols roam the whole field
-      const h = flagHome(u.team);
-      // a few patrols range out into the new ground: west front, north and south trenches
-      u.goal = u.role === 'defend' ? { x: h.x + rnd() * 24 - 8, z: h.z * (0.6 + rnd() * 0.38) }
-        : u.id % 10 === 3 ? { x: -70 - rnd() * 240, z: (rnd() - 0.5) * 220 }
-          : u.id % 20 === 7 ? { x: -20 - rnd() * 150, z: (rnd() < 0.5 ? -1 : 1) * (130 + rnd() * 70) }
-            : { x: LANES[Math.floor(rnd() * 7)], z: (rnd() - 0.5) * 110 };
+    if (!u.goal || dist(u, u.goal) < 3) { // guards stay round their base, patrols roam between the bases
+      const h = flagHome(TEAMS[Math.floor(rnd() * 4)]), far = rnd();
+      u.goal = u.role === 'defend' ? local(u.team, rnd() * 22 - 4, (rnd() - 0.5) * 36)
+        : { x: -185 + (h.x + 185) * far + (rnd() - 0.5) * 60, z: h.z * far + (rnd() - 0.5) * 60 };
     }
     return u.goal;
   }
   function move(u, dt) {
     let g = goal(u);
-    const carrier = m.carrying(u);
-    // travel up your own lane first, so the team spreads over different routes
-    const escort = g.escort;
-    if (!escort && Math.abs(g.z - u.z) > 18) g = { x: u.lane, z: u.z + Math.sign(g.z - u.z) * 14 };
+    const carrier = m.carrying(u), escort = g.escort, far = dist(u, g);
+    // travel a little to one side of the straight line, so a team spreads over different routes
+    if (!escort && far > 30) {
+      const dx = (g.x - u.x) / far, dz = (g.z - u.z) / far, side = u.lane * Math.min(1, (far - 30) / 80) * 0.4;
+      g = { x: u.x + dx * 16 - dz * side * 0.5, z: u.z + dz * 16 + dx * side * 0.5 };
+    }
     const fighting = !carrier && !escort && u.sees && u.role !== 'attack' && dist(u, u.target) < 14;
     u.dir = fighting ? Math.atan2(u.target.x - u.x, u.target.z - u.z) : Math.atan2(g.x - u.x, g.z - u.z) + u.side;
     const heading = fighting ? u.dir + (u.id % 2 ? 1.57 : -1.57) * (Math.floor(m.time / 1.5 + u.id) % 2 ? 1 : -1) : u.dir;
-    const x = u.x, z = u.z, v = (dist(u, g) > 0.6 ? (fighting ? 1.6 : carrier ? 3.6 : escort ? 4 : 3.3) : 0) * dt;
+    // the bases are far apart, so they run when nobody is shooting at them
+    const x = u.x, z = u.z, v = (dist(u, g) > 0.6 ? (fighting ? 1.6 : carrier ? 4.4 : escort ? 5 : u.sees ? 3.5 : 5.2) : 0) * dt;
     step(u, Math.sin(heading) * v, Math.cos(heading) * v, dt);
     if (v && !fighting && Math.hypot(u.x - x, u.z - z) < v * 0.4) {
       if (u.grounded) { u.vy = 7.5; u.grounded = false; }

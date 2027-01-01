@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { mergeParts } from './actors.js';
 import { STATS, BLAST } from './vehicles.js';
 import { terrain } from './world.js';
-const PAINT = { gorillas: [0x4d6a33, 0x3a5226], baboons: [0xe4e2da, 0xb9b8b0] };
+import { TEAM } from './teams.js';
+const PAINT = Object.fromEntries(Object.entries(TEAM).map(([team, t]) => [team, t.paint]));
 
 function tankParts([a, b]) {
   const body = [['box', 3.4, .8, 6.4, 0, 1.1, 0, a], ['box', 3.2, .5, 1.4, 0, 1.15, 3.3, b, .45]];

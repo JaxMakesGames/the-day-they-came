@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { terrain, boxes, BASES, campfires } from './world.js';
 import { createScenery, bySector } from './scenery.js';
+import { TEAMS, TEAM, local } from './teams.js';
 
 export function createScene() {
   const scene = new THREE.Scene();
@@ -13,7 +14,7 @@ export function createScene() {
 
   // Ground in tiles that use the same height function as collision. Off-screen tiles are not drawn.
   const ground = new THREE.MeshLambertMaterial({ vertexColors: true }), c = new THREE.Color();
-  const green = new THREE.Color(0x3fff70), red = new THREE.Color(0xff4030), mud = new THREE.Color(0x4f3f2c);
+  const tints = TEAMS.map((t) => [t, new THREE.Color(TEAM[t].color)]), mud = new THREE.Color(0x4f3f2c);
   const tiles = [];
   for (let tx = -440; tx < 40; tx += 40) for (let tz = -240; tz < 240; tz += 40) {
     // detail only where it is needed: the old battlefield, then trenches and craters, then open ground
@@ -31,7 +32,7 @@ export function createScene() {
       const patch = Math.sin(x * 0.11 + Math.sin(z * 0.07) * 2) * Math.sin(z * 0.13 + Math.sin(x * 0.05) * 3);
       if ((x < -48 || Math.abs(z) > 85) && patch > 0.25 && x < 20) c.lerp(mud, Math.min(1, (patch - 0.25) * 2));
       c.multiplyScalar(0.93 + 0.07 * Math.sin(x * 3.1) * Math.sin(z * 2.3));
-      for (const [team, tint] of [['gorillas', green], ['baboons', red]]) c.lerp(tint, 0.55 * Math.max(0, 1 - Math.hypot(x - BASES[team].x, z - BASES[team].z) / 16));
+      for (const [team, tint] of tints) c.lerp(tint, 0.55 * Math.max(0, 1 - Math.hypot(x - BASES[team].x, z - BASES[team].z) / 22));
       c.multiplyScalar(h < -0.3 ? 0.52 : 0.72);
       colors.push(c.r, c.g, c.b);
     }
@@ -102,6 +103,14 @@ export function createScene() {
     scene.add(mesh); blocks.push(mesh);
   }
   const scenery = createScenery(scene);
+  // a beam of team-coloured light over each base, visible right across the map
+  const shaft = new THREE.CylinderGeometry(0.9, 0.9, 70, 8, 1, true);
+  for (const team of TEAMS) {
+    const beam = new THREE.Mesh(shaft, new THREE.MeshBasicMaterial({ color: TEAM[team].color, transparent: true, opacity: 0.3, fog: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+    const p = local(team, -17, 0);
+    beam.position.set(p.x, 53, p.z);
+    scene.add(beam);
+  }
   const puff = new THREE.SphereGeometry(1, 8, 6);
   const smoke = new THREE.MeshBasicMaterial({ color: 0x45464a, transparent: true, opacity: 0.45, depthWrite: false });
   // columns of smoke, all drawn in one go

@@ -1,5 +1,14 @@
 // Map layout and collision. No graphics here, so it can be tested on its own.
-export const BASES = { gorillas: { x: -5, z: -60, yaw: Math.PI }, baboons: { x: -5, z: 60, yaw: 0 } };
+import { TEAMS, TEAM, local } from './teams.js';
+// one base near each edge of the map; yaw = the way you face when you spawn (towards the middle)
+export const BASES = Object.fromEntries(TEAMS.map((t) => [t, { x: TEAM[t].at[0], z: TEAM[t].at[1], yaw: Math.atan2(-TEAM[t].f[0], -TEAM[t].f[1]) }]));
+// the level ground kept clear for each base, as a rectangle
+const pads = TEAMS.map((t) => {
+  const p = local(t, -20, -38), q = local(t, 9, 34);
+  return { x0: Math.min(p.x, q.x), x1: Math.max(p.x, q.x), z0: Math.min(p.z, q.z), z1: Math.max(p.z, q.z) };
+});
+const outside = (pad, x, z) => Math.hypot(Math.max(pad.x0 - x, 0, x - pad.x1), Math.max(pad.z0 - z, 0, z - pad.z1));
+export const inBase = (x, z, margin = 0) => pads.some((p) => outside(p, x, z) <= margin);
 export const boxes = [];
 export const BOUNDS = { x0: -411, x1: 31, z: 230 }; // twice as wide and twice as long as the old -190..31, ±115
 // boxes: {x,y,z,w,h,d,color,solid}   y = bottom
@@ -125,11 +134,17 @@ export function terrain(x, z) {
     const q = (x - fx) ** 2 + (z - fz) ** 2;
     if (q < r * r) h *= smooth(r * 0.65, r, Math.sqrt(q));
   }
+  let keep = 1; // no trenches or craters inside a base
+  for (const pad of pads) {
+    const out = outside(pad, x, z);
+    if (out < 14) h *= smooth(0, 14, out);
+    if (out < 1.5) keep = Math.min(keep, out / 1.5);
+  }
   for (const [cx, cz, r, d] of lookup(craterGrid, x, z)) {
     const q = Math.hypot(x - cx, z - cz) / r;
-    if (q < 1.5) h += q < 1 ? -d * (1 - q * q) + d * 0.3 * q * q : d * 0.3 * (1.5 - q) * 2;
+    if (q < 1.5) h += keep * (q < 1 ? -d * (1 - q * q) + d * 0.3 * q * q : d * 0.3 * (1.5 - q) * 2);
   }
-  h -= Math.max(1.6 * trench, dug(x, z));
+  h -= keep * Math.max(1.6 * trench, dug(x, z));
   return h - 1.5 * smooth(26, 36, x); // beach slopes into the sea
 }
 
@@ -160,29 +175,6 @@ for (const [x, z] of [[14, -24], [12, 8], [20, 33], [-14, -12], [-14, 18]]) {
 }
 // Landing craft
 for (const z of [-35, -5, 28]) add(37, z, 7, 1.6, 4, 0x56605f, false, 0.6);
-// Bases
-for (const [team, color] of [['gorillas', 0x3fae5a], ['baboons', 0xc8402f]]) {
-  const { x, z } = BASES[team], back = Math.sign(z) * 6;
-  add(x, z + back, 14, 3, 0.6, color);
-  for (const s of [-7, 7]) {
-    add(x + s, z + back / 2, 0.6, 1.4, 6, WOOD);
-    add(x + s, z, 0.2, 5, 0.2, WOOD);
-    add(x + s + 0.8, z, 1.5, 0.9, 0.08, color, false, 4);
-  }
-}
-
-// Weapon shops: one in each base
-export const STATIONS = { gorillas: { x: -1, z: -55, front: -1 }, baboons: { x: -1, z: 55, front: 1 } };
-for (const s of Object.values(STATIONS)) boxes.push({ x: s.x, z: s.z, w: 3.4, h: 1, d: 0.8, color: WOOD, solid: true, y: terrain(s.x, s.z) });
-export const nearShop = (pos, team) => !!STATIONS[team] && Math.hypot(pos.x - STATIONS[team].x, pos.z - STATIONS[team].z) < 3.5;
-// Is a hand touching the ground or a solid object?
-export const touching = (x, y, z) => y <= terrain(x, z) + 0.12 || boxesNear(x, z).some(b => b.solid &&
-  Math.abs(x - b.x) < b.w / 2 + 0.12 && Math.abs(z - b.z) < b.d / 2 + 0.12 && y > b.y - 0.1 && y < b.y + b.h + 0.12);
-
-// Invisible colliders for the shop statues and posts
-for (const s of Object.values(STATIONS)) for (const [dx, w, h] of [[-2.66, 0.65, 1.6], [2.66, 0.65, 1.6], [-1.9, 0.2, 3.2], [1.9, 0.2, 3.2]])
-  boxes.push({ x: s.x + dx, z: s.z, w, h, d: w > 0.5 ? 0.6 : 0.2, color: null, solid: true, y: terrain(s.x, s.z) });
-
 // Move a body that has physically walked into a solid object back to its surface
 export function pushOut(pos, r = 0.25) {
   for (const b of boxesNear(pos.x, pos.z)) {
@@ -211,7 +203,6 @@ for (let x = -60; x >= -180; x -= 20) for (let z = -90; z <= 90; z += 36) {
   if (clear(x + 7, z + 14, 0.5, 5)) add(x + 7, z + 14, 0.5, 2.2, 5, CONCRETE);
   if ((x + z) % 40 && clear(x - 5, z - 9, 2.6, 4.4)) add(x - 5, z - 9, 2.6, 1.2, 4.4, METAL);
 }
-for (const s of Object.values(STATIONS)) add(s.x + 5, s.z, 2.4, 2.6, 0.3, 0x6e4a2a); // leaderboard
 
 // ---- scenery across the new ground: ruins, camps, dead woods, wire and rubble ----
 const STONE = 0x6f6a60, BRICK = 0x6b4438, TIMBER = 0x3b2c1e, EARTH = 0x453827, ASH = 0x2b2a28;
@@ -279,6 +270,75 @@ const STONE = 0x6f6a60, BRICK = 0x6b4438, TIMBER = 0x3b2c1e, EARTH = 0x453827, A
     else { add(x, z, 2.4, 1.1, 4, ASH); add(x, z + 0.4, 1.5, 0.7, 1.7, ASH, true, 1.1); add(x + 0.3, z + 2, 0.2, 0.2, 2.4, ASH, false, 1.3); }
   }
 }
+
+// ---- the four bases ----
+for (let i = boxes.length - 1; i >= 0; i--) if (inBase(boxes[i].x, boxes[i].z, 1)) boxes.splice(i, 1); // clear the ground first
+for (let i = props.length - 1; i >= 0; i--) if (inBase(props[i].x, props[i].z, 1)) props.splice(i, 1);
+for (let i = campfires.length - 1; i >= 0; i--) if (inBase(campfires[i].x, campfires[i].z, 1)) campfires.splice(i, 1);
+// a clear driveway from each tank park towards the middle (the old battlefield by the east base is left alone)
+const driveway = (x, z) => TEAMS.some((t) => {
+  const { at: [ax, az], f: [fx, fz] } = TEAM[t], a = (x - ax) * fx + (z - az) * fz, b = (z - az) * fx - (x - ax) * fz;
+  return t !== 'apes' && a > 0 && a < 48 && b > 9 && b < 33;
+});
+const inTheWay = new Set(boxes.filter((b) => b.h > 1.3 && driveway(b.x, b.z)));
+for (let i = boxes.length - 1; i >= 0; i--) if (inTheWay.has(boxes[i])) boxes.splice(i, 1);
+for (let i = props.length - 1; i >= 0; i--) if (['tree', 'stump', 'tent', 'fallenTent', 'crate', 'barrel'].includes(props[i].type) && driveway(props[i].x, props[i].z)) props.splice(i, 1);
+export const STATIONS = {};
+for (const team of TEAMS) {
+  const { color, f } = TEAM[team], along = f[0] !== 0;
+  // a = towards the middle, b = right; wa/wb = size in those directions
+  const box = (a, b, wa, h, wb, colour, solid = true, lift = 0) => {
+    const p = local(team, a, b);
+    add(p.x, p.z, along ? wa : wb, h, along ? wb : wa, colour, solid, lift);
+  };
+  const put = (type, a, b, rot = 0, size = 1) => { const p = local(team, a, b); props.push({ type, x: p.x, z: p.z, y: terrain(p.x, p.z), rot, s: size }); };
+  const face = Math.atan2(f[0], f[1]); // turns scenery to face the middle
+  const fire = (a, b) => { const p = local(team, a, b); put('campfire', a, b); campfires.push({ x: p.x, y: terrain(p.x, p.z), z: p.z }); };
+  // shared by every base: back wall, side rails, banner posts
+  box(-9, 0, 0.6, 3, 14, color);
+  for (const s of [-7, 7]) { box(-6, s, 6, 1.4, 0.6, WOOD); box(0, s, 0.2, 5, 0.2, WOOD); box(0, s + 0.8, 0.08, 0.9, 1.5, color, false, 4); }
+  // a tall pylon in team colours, to be seen from far away
+  box(-17, 0, 1.4, 18, 1.4, 0x2d2b28); for (const h of [7, 12, 18]) box(-17, 0, 2.4, 1.2, 2.4, color, false, h);
+  if (team === 'gorillas') { // army fort: watchtowers, concrete blast walls, sandbags
+    for (const b of [-24, 24]) {
+      for (const [da, db] of [[-1.6, -1.6], [-1.6, 1.6], [1.6, -1.6], [1.6, 1.6]]) box(-15 + da, b + db, 0.35, 5.5, 0.35, TIMBER);
+      box(-15, b, 4.2, 0.3, 4.2, 0x56604a, false, 4); box(-15, b, 4.6, 0.25, 4.6, color, false, 6.6);
+    }
+    for (const b of [-16, -9, 9, 16]) { box(-14, b, 0.8, 2.6, 5, CONCRETE); box(8, b * 1.9, 0.9, 0.9, 3, SAND); }
+  } else if (team === 'baboons') { // red rock stronghold: stepped stone spires and ledges
+    for (const [b, tall] of [[-34, 9], [-24, 6], [-11, 8], [11, 11], [22, 5], [31, 8]]) for (let k = 0; k < 4; k++)
+      box(-15.5 + (k % 2) * 0.4, b + (k % 3) * 0.3, 5 - k, tall / 4, 5 - k, k % 2 ? 0x8a4a33 : 0x6e3a2a, true, k * tall / 4);
+    for (const b of [-18, 18]) { box(-13, b, 3, 1, 6, 0x7d4430); box(-14, b, 1.6, 1.2, 4, 0x6e3a2a, true, 1); }
+    for (const b of [-28, 28]) { box(-12, b, 0.25, 4, 0.25, 0xd9d2bd); box(-12, b, 0.5, 0.5, 1.4, 0xd9d2bd, false, 3.6); } // bone totems
+  } else if (team === 'sprigs') { // toadstool village
+    for (const [a, b, size] of [[-15, -31, 2.3], [-13, -20, 1.4], [-16, -10, 3], [-16, 11, 2.6], [-13, 22, 1.5], [-15, 30, 2], [7, -37, 1], [7, 34.5, 1.2], [-11, -4, 0.7], [-11, 5, 0.8]]) {
+      put('toadstool', a, b, face, size); box(a, b, size, 2.6 * size, size, null);
+    }
+    for (const b of [-26, -15, 16, 26]) { put('burrow', -10.5, b, face, 1); box(-10.5, b, 2.4, 1.8, 2.4, null); }
+    for (const [a, b] of [[6, -20], [6, 20], [-8, -8], [-8, 8], [4, -34], [4, 33]]) put('glowbud', a, b, face);
+  } else { // jungle stockade: sharpened logs, palm trees, totems and stilt huts
+    for (let b = -36; b <= 32; b += 1.5) if (Math.abs(b) > 2.5) { put('stake', -18.5, b, face); box(-18.5, b, 0.9, 3, 1.4, null); }
+    for (const b of [-26, 24]) {
+      for (const [da, db] of [[-1.5, -1.5], [-1.5, 1.5], [1.5, -1.5], [1.5, 1.5]]) box(-13.5 + da, b + db, 0.4, 3.2, 0.4, TIMBER);
+      box(-13.5, b, 4, 0.3, 4, 0x6b4e2a, false, 3); put('thatch', -13.5, b, face);
+    }
+    for (const [a, b] of [[-14, -34], [-13, -12], [-13, 11], [-14, 31], [7, -33], [7, 31]]) { put('palm', a, b, b * 1.7, 1 + (b % 3) * 0.08); box(a, b, 0.6, 3, 0.6, null); }
+    for (const b of [-7.5, 7.5]) { put('totem', -11, b, face); box(-11, b, 1.1, 3.6, 1.1, null); }
+  }
+  fire(-6.5, 3.5);
+  // the weapon shop, just in front of the spawn point, facing it
+  const p = local(team, 5, -5), turn = Math.atan2(-f[0], -f[1]);
+  const s = STATIONS[team] = { x: p.x, z: p.z, turn };
+  // solid parts, placed in the shop's own directions: counter, statues, posts, leaderboard
+  for (const [dx, w, h, d, colour] of [[0, 3.4, 1, 0.8, WOOD], [-2.66, 0.65, 1.6, 0.6, null], [2.66, 0.65, 1.6, 0.6, null], [-1.9, 0.2, 3.2, 0.2, null], [1.9, 0.2, 3.2, 0.2, null], [-5, 2.4, 2.6, 0.3, WOOD]]) {
+    const x = s.x + dx * Math.cos(turn), z = s.z - dx * Math.sin(turn);
+    boxes.push({ x, z, w: along ? d : w, h, d: along ? w : d, color: colour, solid: true, y: terrain(s.x, s.z) });
+  }
+}
+export const nearShop = (pos, team) => !!STATIONS[team] && Math.hypot(pos.x - STATIONS[team].x, pos.z - STATIONS[team].z) < 3.5;
+// Is a hand touching the ground or a solid object?
+export const touching = (x, y, z) => y <= terrain(x, z) + 0.12 || boxesNear(x, z).some(b => b.solid &&
+  Math.abs(x - b.x) < b.w / 2 + 0.12 && Math.abs(z - b.z) < b.d / 2 + 0.12 && y > b.y - 0.1 && y < b.y + b.h + 0.12);
 
 const R = 0.35;
 // Highest surface you can stand on at (x,z) when your feet are at height y

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { view } from './menuData.js';
-import { model } from './models.js';
+import { model, flagModel } from './models.js';
+import { TEAMS } from './teams.js';
 import { ITEMS, summary, shield } from './shop.js';
 
 function textTexture(lines, w, h, size, background) {
@@ -78,6 +79,12 @@ export function createMenu(scene) {
     }
     for (const [id, text, color = '#37505e'] of list) {
       button(id, text, color, 0, y - 0.1, 1.1);
+      if (state.screen === 'teams' && TEAMS.includes(id)) { // that team's flag beside its button
+        const flag = flagModel(id);
+        flag.scale.setScalar(0.2); flag.traverse((m) => { if (m.isMesh) { m.material.transparent = true; m.material.depthTest = false; m.renderOrder = 15; } });
+        flag.children[0].visible = flag.children[1].visible = false; // just the cloth: the poles would overlap
+        add(flag, -0.82, y - 0.54, 0.05);
+      }
       y -= 0.23;
     }
   }

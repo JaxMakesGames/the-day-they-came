@@ -1,5 +1,6 @@
 // Tanks and jets: driving, weapons, bombs, damage and bot crews. No graphics.
-import { BASES, BOUNDS, boxesNear, terrain, floorAt } from './world.js';
+import { BOUNDS, boxesNear, terrain, floorAt } from './world.js';
+import { TEAMS, TEAM, local } from './teams.js';
 export const STATS = { tank: { hp: 900, ammo: 5 }, plane: { hp: 500, ammo: 3 } };
 export const BLAST = 9;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -12,13 +13,12 @@ function reset(v) {
   v.y = ground(v);
 }
 export function createFleet(m) {
-  m.vehicles = []; m.bombs = []; m.crewAt = { gorillas: 8, baboons: 11 };
-  for (const team of ['gorillas', 'baboons']) {
-    const z = BASES[team].z, yaw = z < 0 ? 0 : Math.PI;
-    // tanks to the right of the spawn, jets to the left
-    const xs = team === 'gorillas' ? { tank: [-19, -26, -33], plane: [9, 18, 27] } : { tank: [8, 15, 22], plane: [-21, -31, -41] };
-    for (const type of ['tank', 'plane']) for (const x of xs[type]) {
-      const v = { type, team, home: { x, z: z * 1.05, yaw } }; reset(v); m.vehicles.push(v);
+  m.vehicles = []; m.bombs = []; m.crewAt = Object.fromEntries(TEAMS.map((t, i) => [t, 8 + i * 3]));
+  for (const team of TEAMS) {
+    const yaw = Math.atan2(TEAM[team].f[0], TEAM[team].f[1]);
+    // every team gets the same: three tanks to the right of the spawn, three jets to the left, facing the middle
+    for (const [type, spots] of [['tank', [14, 21, 28]], ['plane', [-14, -23, -32]]]) for (const b of spots) {
+      const v = { type, team, home: { ...local(team, -3, b), yaw } }; reset(v); m.vehicles.push(v);
     }
   }
 }
@@ -130,12 +130,12 @@ function botDrive(m, v) {
   }
 }
 function crews(m) {
-  for (const team of ['gorillas', 'baboons']) {
+  for (const team of TEAMS) {
     if (m.time < m.crewAt[team]) continue;
     m.crewAt[team] = m.time + 6; // one volunteer at a time
     for (const v of m.vehicles) if (v.claim && (v.claim.dead || v.claim.claim !== v)) v.claim = null;
     const busy = (type) => m.vehicles.filter((v) => v.team === team && v.type === type && (v.claim || (v.driver && !v.driver.isPlayer))).length;
-    const type = busy('tank') < 2 ? 'tank' : busy('plane') < 2 ? 'plane' : null;
+    const type = busy('tank') < 1 ? 'tank' : busy('plane') < 1 ? 'plane' : null; // one of each per team
     if (!type) continue;
     const v = m.vehicles.find((o) => o.team === team && o.type === type && !o.dead && !o.driver && !o.claim && o.ammo);
     const u = v && m.units.filter((o) => o.team === team && o.role === 'patrol' && !o.dead && !o.isPlayer && !o.vehicle && !o.claim).sort((a, b) => dist(a, v) - dist(b, v))[0];

@@ -131,13 +131,27 @@ export function model(id) {
   }
   return g;
 }
-export function flagModel(color) {
+// each team's flag has its own emblem, painted on the cloth
+function flagCloth(team) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 168;
+  const g = c.getContext('2d'), X = 128, Y = 84;
+  const poly = (colour, points) => { g.fillStyle = colour; g.beginPath(); points.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](X + x, Y + y)); g.fill(); };
+  const dot = (colour, x, y, r) => { g.fillStyle = colour; g.beginPath(); g.arc(X + x, Y + y, r, 0, 7); g.fill(); };
+  g.fillStyle = { gorillas: '#2fbf5a', baboons: '#d8382a', sprigs: '#2f7fe8', apes: '#f0941e' }[team]; g.fillRect(0, 0, 256, 168);
+  g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, 0, 256, 18); g.fillRect(0, 150, 256, 18);
+  if (team === 'gorillas') { dot('#101012', 0, 0, 52); poly('#f4f4f4', [[-34, -6], [-10, -30], [10, -30], [34, -6], [20, 2], [0, -14], [-20, 2]]); poly('#f4f4f4', [[-34, 24], [-10, 0], [10, 0], [34, 24], [20, 32], [0, 16], [-20, 32]]); }
+  if (team === 'baboons') { poly('#f4efe0', [[0, -58], [54, 0], [0, 58], [-54, 0]]); poly('#1a0d0a', [[-28, -18], [-4, -18], [-14, 34]]); poly('#1a0d0a', [[4, -18], [28, -18], [14, 34]]); }
+  if (team === 'sprigs') { dot('#eef6ff', 0, 0, 56); poly('#2f8a3a', [[-4, 42], [-3, -4], [3, -4], [4, 42]]); poly('#55b04a', [[0, 4], [-40, -8], [-34, -34], [-10, -26]]); poly('#55b04a', [[0, 4], [40, -8], [34, -34], [10, -26]]); dot('#ffc52a', 0, -32, 12); }
+  if (team === 'apes') { poly('#2a1a08', [[-54, 34], [-58, -36], [-30, -6], [-18, -48], [0, -10], [18, -48], [30, -6], [58, -36], [54, 34]]); dot('#f4efe0', -24, 16, 8); dot('#f4efe0', 0, 16, 8); dot('#f4efe0', 24, 16, 8); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+export function flagModel(team) {
   const g = new THREE.Group();
   const add = (geo, c, x, y, z) => { const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide, fog: false })); m.position.set(x, y, z); g.add(m); return m; };
   add(new THREE.CylinderGeometry(0.04, 0.04, 2.6, 8), 0x8a7a5a, 0, 1.3, 0);
   add(new THREE.SphereGeometry(0.09, 10, 8), 0xd9b24a, 0, 2.65, 0);
   const cloth = new THREE.PlaneGeometry(1, 0.65, 8, 1), p = cloth.attributes.position;
   for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) * 7) * 0.07);
-  add(cloth, color, 0.52, 2.2, 0); add(new THREE.CircleGeometry(0.16, 16), 0x111111, 0.52, 2.2, 0.09);
+  add(cloth, 0xffffff, 0.52, 2.2, 0).material.map = flagCloth(team);
   return g;
 }

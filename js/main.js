@@ -36,6 +36,7 @@ async function boot() {
   const avatar = createAvatar(controls), army = createArmy(scene);
   const sight = createSight(controls.camera);
   const { createFleetView } = await import('./vehicleView.js');
+  const { TEAMS, TEAM } = await import('./teams.js');
   const { enter, leave, fire, damage, restock } = await import('./vehicles.js');
   const fleet = createFleetView(scene, controls.rig);
   let near = null, clicked = false;
@@ -46,7 +47,10 @@ async function boot() {
     controls.camera.getWorldPosition(eyeAt); controls.camera.getWorldQuaternion(eyeTurn);
     eyeForward.set(0, 0, -1).applyQuaternion(eyeTurn); eyeUp.set(0, 1, 0).applyQuaternion(eyeTurn);
     sfx.listen(eyeAt, eyeForward, eyeUp);
-    atmosphere.update(dt, match, eyeAt, vr, Math.atan2(-eyeForward.x, -eyeForward.z));
+    const facing = Math.atan2(-eyeForward.x, -eyeForward.z);
+    atmosphere.update(dt, match, eyeAt, vr, facing);
+    army.tags(match, eyeAt, facing);
+    scoreboard();
     if (struck) sfx.lightning();
     sfx.environment(dt, [...match.fires, ...campfires]);
     sfx.vehicleAudio(match.vehicles, match.player.vehicle, playing);
@@ -59,7 +63,21 @@ async function boot() {
     bottle = null; army.bottle.visible = false;
     respawn();
   }
-  const tally = (t) => `${t.toUpperCase()} ${match.mode === 'FLAG' ? match.caps[t] + '/' + CAPTURES + ' flags' : match.score[t] + '/' + TARGET}`;
+  const tally = (t) => `${TEAM[t].name} ${match.mode === 'FLAG' ? match.caps[t] + '/' + CAPTURES + ' flags' : match.score[t] + '/' + TARGET}`;
+  const flagState = (t) => {
+    const f = match.flags[t];
+    return f.carrier ? (f.carrier.isPlayer ? 'YOU HAVE IT' : 'taken by ' + TEAM[f.carrier.team].name) : f.home ? 'at base' : 'dropped';
+  };
+  const wrist = (t) => tally(t) + (match.mode === 'FLAG' && !match.flags[t].home ? (match.flags[t].carrier ? ' · TAKEN' : ' · DROPPED') : '');
+  // score and flag panel for screens (the headset shows the same on your wrist)
+  const board = document.createElement('div'); board.id = 'scores'; renderer.domElement.after(board);
+  let boardText = '';
+  const scoreboard = () => {
+    const html = TEAMS.map((t) => `<div style="border-color:${TEAM[t].css}"><i style="background:${TEAM[t].css}"></i><b>${tally(t)}${t === match.player.team ? ' (you)' : ''}</b>` +
+      (match.mode === 'FLAG' ? `<span>flag ${flagState(t)}</span>` : '') + '</div>').join('');
+    if (html !== boardText) board.innerHTML = boardText = html;
+    board.hidden = !playing;
+  };
   let rumble = 30, quake = 0, held = false;
   const handLast = new THREE.Vector3(), handSpeed = new THREE.Vector3();
   const hasSight = () => arms.worn('scope') && ['rifle', 'pistol', 'sniper'].includes(arms.weapon);
@@ -93,7 +111,7 @@ async function boot() {
   warning.position.set(0, 0, -1.2);
   warning.visible = false;
   controls.camera.add(warning);
-  const guide = () => `WASD move · Space jump · Click fire · R reload · Q weapon · E shop · Esc menu | HP ${match.player.hp} Shield ${match.player.shield} · ${arms.weapon || 'no weapon'} ${arms.ammoText()} · F flag · V scope · ${tally('gorillas')} ${tally('baboons')} · Coins ${state.inv.coins}`;
+  const guide = () => `WASD move · Space jump · Click fire · R reload · Q weapon · E shop · Esc menu | HP ${match.player.hp} Shield ${match.player.shield} · ${arms.weapon || 'no weapon'} ${arms.ammoText()} · F flag · V scope · Coins ${state.inv.coins}`;
   const canShop = () => playing && !match.player.dead && nearShop(controls.pos, state.team);
   function openShop() {
     playing = false;
@@ -246,7 +264,7 @@ async function boot() {
     surroundings(dt, struck, vr);
     avatar.gun.parent && (avatar.gun.parent.userData.seated = !!me.vehicle);
     avatar.update(me.team, arms.weapon, [`HEALTH ${me.hp}/150`, `ARMOUR ${me.shield}/50`, `WEAPON ${(arms.weapon || 'none').toUpperCase()}`,
-      `AMMO ${arms.ammoText()}`, tally('gorillas'), tally('baboons')], dt, { armour: arms.worn('armour'), helmet: arms.worn('helmet'), scope: arms.worn('scope') });
+      `AMMO ${arms.ammoText()}`, ...TEAMS.map(wrist)], dt, { armour: arms.worn('armour'), helmet: arms.worn('helmet'), scope: arms.worn('scope') });
     controls.rig.userData.reach = arms.weapon === 'sniper' ? 0.8 : arms.weapon === 'rifle' ? 0.6 : arms.weapon === 'pistol' ? 0.2 : 0;
     flash.material.opacity = shake = Math.max(0, shake - dt);
     flash.visible = shake > 0;
@@ -334,7 +352,8 @@ async function boot() {
     if (alive && !me.vehicle) {
       if (input.scope && arms.toggle('scope')) sfx.play('attach');
       // take the enemy flag: squeeze grip next to it, or press F
-      if (input.grab || controls.hands.some((h) => h.squeeze && h.world && Math.hypot(h.world.x - match.flags[me.team === 'gorillas' ? 'baboons' : 'gorillas'].x, h.world.z - match.flags[me.team === 'gorillas' ? 'baboons' : 'gorillas'].z) < 1.3)) match.pickUp(me);
+      const atFlag = (h) => TEAMS.some((t) => t !== me.team && Math.hypot(h.world.x - match.flags[t].x, h.world.z - match.flags[t].z) < 1.3);
+      if (input.grab || controls.hands.some((h) => h.squeeze && h.world && atFlag(h))) match.pickUp(me);
       if (input.swap) { arms.swap(); sfx.play('pickup'); }
       if (input.reload && !(pulling > 0)) {
         const ok = arms.reload();
@@ -404,7 +423,7 @@ async function boot() {
       } else if (e.type === 'respawn') { respawn(); banner.visible = false; }
       else if (e.type === 'flag') { showBanner(e.text); sfx.play('flag'); bannerTime = 3; }
       else if (e.type === 'newmatch') { state.inv = newInventory(); arms = createArms(state.inv, me); }
-      else { showBanner('VICTORY: ' + e.team.toUpperCase() + ' WIN!'); bannerTime = 0; sfx.play(e.team === me.team ? 'win' : 'lose'); }
+      else { showBanner('VICTORY: ' + TEAM[e.team].name + ' WIN!'); bannerTime = 0; sfx.play(e.team === me.team ? 'win' : 'lose'); }
     }
   }
 
