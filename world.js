@@ -1,6 +1,7 @@
 // Map layout and collision. No graphics here, so it can be tested on its own.
 export const BASES = { gorillas: { x: -5, z: -60, yaw: Math.PI }, baboons: { x: -5, z: 60, yaw: 0 } };
-export const boxes = []; // {x,y,z,w,h,d,color,solid}   y = bottom
+export const boxes = [];
+export const BOUNDS = { x0: -190, x1: 31, z: 115 }; // {x,y,z,w,h,d,color,solid}   y = bottom
 
 const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -16,6 +17,12 @@ export function terrain(x, z) {
   let h = -1.6 * trench;
   for (const [hx, hz, r, top] of [[-35, -30, 9, 4], [-36, 12, 11, 5], [-33, 48, 8, 3]])
     h += top * Math.exp(-((x - hx) ** 2 + (z - hz) ** 2) / (r * r / 2));
+  // the wider war zone: hills and more trenches outside the original battlefield
+  const out = smooth(0, 12, Math.max(-42 - x, Math.abs(z) - 74, 0));
+  if (out) {
+    h += out * Math.max(0, 2.2 * Math.sin(x * 0.07) * Math.cos(z * 0.055) + 1.4 * Math.sin(x * 0.031 + z * 0.043));
+    if (x < -50 && Math.abs(z) < 95) for (const tx of [-70, -110, -150]) h -= 1.6 * cut(Math.abs(x - tx), z) * (1 - smooth(91, 95, Math.abs(z)));
+  }
   return h - 1.5 * smooth(26, 36, x); // beach slopes into the sea
 }
 
@@ -90,6 +97,13 @@ export function handOutside(x, y, z, r = 0.06) {
   return p;
 }
 
+// bunkers, sandbags and wrecks across the new ground
+for (let x = -60; x >= -180; x -= 20) for (let z = -90; z <= 90; z += 36) {
+  add(x, z, 4, 0.9, 1, SAND); add(x + 7, z + 14, 0.5, 2.2, 5, CONCRETE);
+  if ((x + z) % 40) add(x - 5, z - 9, 2.6, 1.2, 4.4, METAL);
+}
+for (const s of Object.values(STATIONS)) add(s.x + 5, s.z, 2.4, 2.6, 0.3, 0x6e4a2a); // leaderboard
+
 const R = 0.35;
 // Highest surface you can stand on at (x,z) when your feet are at height y
 export function floorAt(x, z, y) {
@@ -101,7 +115,7 @@ export function floorAt(x, z, y) {
   return floor;
 }
 function blocked(x, z, y, dx, dz) {
-  if (x < -42 || x > 31 || Math.abs(z) > 70) return true;
+  if (x < BOUNDS.x0 || x > BOUNDS.x1 || Math.abs(z) > BOUNDS.z) return true;
   const len = Math.hypot(dx, dz) || 1;
   if (terrain(x + dx / len * 0.4, z + dz / len * 0.4) - y > 0.5) return true; // too steep
   return boxes.some(b => b.solid && Math.abs(x - b.x) < b.w / 2 + R && Math.abs(z - b.z) < b.d / 2 + R &&

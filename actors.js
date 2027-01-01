@@ -6,6 +6,22 @@ import { SPECIES } from './species.js';
 const lambert = (color) => new THREE.MeshLambertMaterial({ color });
 const FUR = { gorillas: 0x33302e, baboons: 0xe6e2d8 }, SKIN = { gorillas: 0x6b5d54, baboons: 0x8a6f68 };
 
+// Merge coloured parts into one shape: [shape, w, h, d, x, y, z, colour, rx, ry, rz]
+export function mergeParts(parts, mirror = 1) {
+  const pos = [], nor = [], col = [], c = new THREE.Color();
+  for (const [shape, w, h, d, x, y, z, color, rx = 0, ry = 0, rz = 0] of parts) {
+    let geo = shape === 'ball' ? new THREE.SphereGeometry(0.5, 8, 6) : shape === 'rod' ? new THREE.CylinderGeometry(0.5, 0.4, 1, 7)
+      : shape === 'drum' ? new THREE.CylinderGeometry(0.5, 0.5, 1, 10) : shape === 'cone' ? new THREE.ConeGeometry(0.5, 1, 10) : new THREE.BoxGeometry(1, 1, 1);
+    geo = geo.toNonIndexed();
+    geo.scale(w, h, d); geo.rotateZ(rz); geo.rotateX(rx); geo.rotateY(ry); geo.translate(x * mirror, y, z);
+    pos.push(...geo.attributes.position.array); nor.push(...geo.attributes.normal.array);
+    c.set(color);
+    for (let i = 0; i < geo.attributes.position.count; i++) col.push(c.r, c.g, c.b);
+  }
+  const out = new THREE.BufferGeometry();
+  for (const [name, list] of [['position', pos], ['normal', nor], ['color', col]]) out.setAttribute(name, new THREE.Float32BufferAttribute(list, 3));
+  return out;
+}
 export function createAvatar(controls) {
   const { rig, camera, hands } = controls;
   const fur = lambert(FUR.gorillas), skin = lambert(SKIN.gorillas), up = new THREE.Vector3(0, 1, 0);
@@ -103,6 +119,7 @@ export function createAvatar(controls) {
       }
     });
     for (const [id, g] of Object.entries(models)) g.visible = id === weapon;
+    if (gun.parent?.userData?.seated) gun.visible = false;
     hud.lookAt(camera.getWorldPosition(new THREE.Vector3()));
     const text = lines.join('\n');
     if (text !== shown) {
@@ -119,26 +136,19 @@ export function createAvatar(controls) {
 
 export function createArmy(scene) {
   // each species is merged into three shapes (body, arm, leg), so 100 bots cost few draw calls
-  const merge = (parts, mirror) => {
-    const pos = [], nor = [], col = [], c = new THREE.Color();
-    for (const [shape, w, h, d, x, y, z, color, tilt = 0] of parts) {
-      let geo = shape === 'ball' ? new THREE.SphereGeometry(0.5, 8, 6) : shape === 'rod' ? new THREE.CylinderGeometry(0.5, 0.4, 1, 7) : new THREE.BoxGeometry(1, 1, 1);
-      geo = geo.toNonIndexed();
-      geo.scale(w, h, d); geo.rotateX(tilt); geo.translate(x * mirror, y, z);
-      pos.push(...geo.attributes.position.array); nor.push(...geo.attributes.normal.array);
-      c.set(color);
-      for (let i = 0; i < geo.attributes.position.count; i++) col.push(c.r, c.g, c.b);
-    }
-    const out = new THREE.BufferGeometry();
-    for (const [name, list] of [['position', pos], ['normal', nor], ['color', col]]) out.setAttribute(name, new THREE.Float32BufferAttribute(list, 3));
-    return out;
-  };
+  const merge = mergeParts;
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
   const kinds = Object.entries(SPECIES).map(([team, s]) => {
     const make = (geo) => { const m = new THREE.InstancedMesh(geo, material, 50); m.frustumCulled = false; scene.add(m); return m; };
     return { team, s, body: make(merge(s.body, 1)), arms: [-1, 1].map((i) => make(merge(s.arm, i))), legs: [-1, 1].map((i) => make(merge(s.leg, i))) };
   });
   const body = new THREE.Object3D(), part = new THREE.Object3D();
+  // the gun each bot holds: same kind as the one it fires
+  const held = Object.entries({
+    rifle: [['box', .09, .12, .5, 0, 0, .1, 0x2e3236], ['drum', .05, .5, .05, 0, .02, .55, 0x111111, 1.5708], ['box', .07, .2, .1, 0, -.14, .2, 0x8a8f94, .25], ['box', .08, .13, .3, 0, -.02, -.28, 0x222222]],
+    pistol: [['box', .07, .09, .28, 0, .02, .08, 0x1c1c1e], ['box', .06, .16, .08, 0, -.08, -.02, 0x333338, .25]],
+    sniper: [['box', .09, .13, .75, 0, 0, .1, 0x8c7045], ['drum', .045, .75, .045, 0, .02, .8, 0x8c7045, 1.5708], ['drum', .1, .3, .1, 0, .02, 1.2, 0x8a7a62, 1.5708], ['drum', .09, .4, .09, 0, .14, .1, 0x111111, 1.5708], ['box', .08, .16, .25, 0, -.04, -.35, 0x222222]]
+  }).map(([kind, parts]) => { const m = new THREE.InstancedMesh(mergeParts(parts), new THREE.MeshLambertMaterial({ vertexColors: true }), 100); m.frustumCulled = false; scene.add(m); return [kind, m]; });
   body.add(part);
   const thrown = ['grenade', 'molotov'].map((kind) => {
     const m = new THREE.InstancedMesh(new THREE.SphereGeometry(kind === 'grenade' ? 0.12 : 0.15, 8, 6), lambert(kind === 'grenade' ? 0x6a6142 : 0xff8a20), 16);
@@ -175,10 +185,10 @@ export function createArmy(scene) {
     for (const k of kinds) {
       match.units.filter((u) => u.team === k.team).forEach((u, i) => {
         body.position.set(u.x, u.y, u.z); body.rotation.y = u.dir;
-        body.scale.setScalar(u.isPlayer || u.dead ? 0 : 1);
+        body.scale.setScalar(u.isPlayer || u.dead || u.vehicle ? 0 : 1);
         const swing = u.sees ? 0 : Math.sin(time * 9 + u.id) * 0.4;
-        const put = (mesh, x, y, tilt) => {
-          part.position.set(x, y, 0); part.rotation.set(tilt, 0, 0);
+        const put = (mesh, x, y, tilt, inward = 0, z = 0) => {
+          part.position.set(x, y, z); part.rotation.set(tilt, 0, inward);
           body.updateMatrixWorld(true);
           mesh.setMatrixAt(i, part.matrixWorld);
         };
@@ -186,11 +196,24 @@ export function createArmy(scene) {
         const w = u.throwing ? 1 - Math.max(0, u.throwing.t) / 0.6 : 0; // arm goes back, then over
         for (const n of [0, 1]) {
           const side = n ? 1 : -1;
-          put(k.arms[n], side * k.s.shoulder[0], k.s.shoulder[1], u.throwing && n === 1 ? (w < 0.7 ? w * 4.2 : 2.9 - (w - 0.7) * 14) : swing * side);
+          // both hands forward on the gun; the throwing arm swings overhead
+          const throwing = u.throwing && n === 1;
+          put(k.arms[n], side * k.s.shoulder[0], k.s.shoulder[1], throwing ? (w < 0.7 ? w * 4.2 : 2.9 - (w - 0.7) * 14) : -1.25, throwing ? 0 : -side * 0.35);
           put(k.legs[n], side * k.s.hip[0], k.s.hip[1], -swing * side);
         }
       });
       for (const m of [k.body, ...k.arms, ...k.legs]) m.instanceMatrix.needsUpdate = true;
+    }
+    for (const [kind, mesh] of held) {
+      let n = 0;
+      for (const u of match.units) {
+        if (u.isPlayer || u.dead || u.vehicle || u.weapon !== kind) continue;
+        body.position.set(u.x, u.y, u.z); body.rotation.y = u.dir; body.scale.setScalar(1);
+        part.position.set(0.12, 1.14, 0.75); part.rotation.set(u.reload > 0 ? 0.7 : 0, 0, u.reload > 0 ? 0.5 : 0);
+        body.updateMatrixWorld(true);
+        mesh.setMatrixAt(n++, part.matrixWorld);
+      }
+      mesh.count = n; mesh.instanceMatrix.needsUpdate = true;
     }
     for (const [kind, m] of thrown) {
       const list = match.projectiles.filter((p) => p.kind === kind);
@@ -219,7 +242,7 @@ export function createArmy(scene) {
   function fire(fires) {
     let nf = 0, ns = 0;
     const put = (mesh, n, x, y, z, sx, sy) => {
-      dummy.position.set(Math.max(-42, Math.min(31, x)), y, Math.max(-70, Math.min(70, z)));
+      dummy.position.set(Math.max(-190, Math.min(31, x)), y, Math.max(-115, Math.min(115, z)));
       dummy.scale.set(sx, sy, sx); dummy.updateMatrix(); mesh.setMatrixAt(n, dummy.matrix);
     };
     fires.forEach((f, i) => {

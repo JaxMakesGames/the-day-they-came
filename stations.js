@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { STATIONS, terrain } from './world.js';
+import { STATIONS, BASES, terrain } from './world.js';
 import { label } from './menu3d.js';
 
 export function addStations(scene) {
@@ -29,5 +29,19 @@ export function addStations(scene) {
     const sign = label([(gorilla ? 'GORILLA' : 'BABOON') + ' WEAPON SHOP'], 3.8, 0.7, 120, gorilla ? '#1f6b34' : '#8c2a1e', 0, false);
     sign.position.set(0, 3.65, 0.72);
     g.add(sign);
+    // recognition board for the original playtesters
+    const toward = s.front > 0 ? 5 : -5;
+    box(2.6, 2.4, 0.16, toward, 1.6, -0.06, 0x3d4a2a);
+    const board = label(["OG'S LEADERBOARD", "2/5 OG's", '1.  Lendogg', '2.  capybara.72', '3.  ________', '4.  ________', '5.  ________'], 2.4, 2.2, 95, '#1d2616', 0, false);
+    board.position.set(toward, 1.6, 0.05); g.add(board);
+    // vehicle instructions, beside the tanks and beside the jets
+    const right = team === 'gorillas' ? -1 : 1, base = BASES[team];
+    for (const [x, lines] of [[base.x + right * 9, ['TANKS', 'Look at the wheel and click to drive', 'PC: W S drive, A D turn', 'SPACE fire Molotov, E get out', 'VR: right stick drive, look to steer', 'Right trigger fire, A get out']],
+      [base.x - right * 9, ['JETS', 'Look at the wheel and click to fly', 'PC: W faster, S slower, look UP to take off', 'SPACE drop bomb, E get out (landed)', 'VR: right stick speed, look to steer', 'Right trigger bomb, A get out (landed)']]]) {
+      const note = label(lines, 3.6, 2.2, 80, '#222a33', 0, false);
+      note.position.set(x, terrain(x, base.z) + 2.4, base.z * 1.13);
+      note.rotation.y = base.z < 0 ? 0 : Math.PI;
+      scene.add(note);
+    }
   }
 }

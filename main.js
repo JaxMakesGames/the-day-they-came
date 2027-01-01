@@ -8,7 +8,7 @@ async function boot() {
   const { createControls } = await import('./controls.js');
   const { nearShop, STATIONS, BASES, terrain, floorAt, touching } = await import('./world.js');
   const { addStations } = await import('./stations.js');
-  const { createMatch, canSee, TARGET, CAPTURES } = await import('./bots.js');
+  const { createMatch, canSee, muzzle, TARGET, CAPTURES } = await import('./bots.js');
   const { createArms, GUNS } = await import('./combat.js');
   const { createAvatar, createArmy } = await import('./actors.js');
   const { createSight } = await import('./scope.js');
@@ -34,6 +34,10 @@ async function boot() {
   const menu = createMenu(scene);
   const avatar = createAvatar(controls), army = createArmy(scene);
   const sight = createSight(controls.camera);
+  const { createFleetView } = await import('./vehicleView.js');
+  const { enter, leave, fire, damage, restock } = await import('./vehicles.js');
+  const fleet = createFleetView(scene, controls.rig);
+  let near = null, clicked = false, hum = 0;
   let bannerTime = 0, match, arms, grenade = null, pulling = 0, bottle = null, shake = 0, clock = 0;
   function newMatch(side) { // choosing a team starts a fresh battle
     match = createMatch(side, Math.random, state.settings.mode);
@@ -82,6 +86,8 @@ async function boot() {
     playing = false;
     sfx.play('open');
     state.screen = 'shop'; state.message = '';
+    const mine = (type) => match.vehicles.filter((v) => v.team === match.player.team && v.type === type).map((v) => v.ammo).join(' / ');
+    state.load = `Tank Molotovs ${mine('tank')}    Jet bombs ${mine('plane')}`;
     menu.draw(state);
     menu.group.visible = true;
     controls.level();
@@ -127,7 +133,14 @@ async function boot() {
       return menu.draw(state);
     }
     if (id.startsWith('buy:')) {
-      const item = id.slice(4), result = arms.purchase(item, performance.now() / 1000);
+      const item = id.slice(4);
+      if (item === 'tankAmmo' || item === 'planeBombs') {
+        const before = state.inv.coins;
+        state.message = restock(match, state.inv, item === 'tankAmmo' ? 'tank' : 'plane', match.player.team, item === 'tankAmmo' ? 150 : 200);
+        sfx.play(state.inv.coins < before ? 'buy' : 'fail');
+        return menu.draw(state);
+      }
+      const result = arms.purchase(item, performance.now() / 1000);
       state.message = result.ok ? result.message + (GUNS[item] || item === 'grenade' || item === 'molotov' ? ' It is in your right hand.' : '') : result.message;
       sfx.play(result.ok ? 'buy' : 'fail');
       if (result.ok) sfx.play('pickup');
@@ -203,14 +216,21 @@ async function boot() {
   renderer.setAnimationLoop((time) => {
     const dt = Math.min(0.05, (time - last) / 1000 || 0);
     last = time;
-    update(time);
+    update(time, match.player);
     const vr = renderer.xr.isPresenting;
     const me = match.player, alive = playing && !me.dead;
-    const input = controls.update(dt, alive);
+    const v = me.vehicle;
+    controls.sit(v && alive ? { x: v.x, y: v.y + (v.type === 'tank' ? 3.6 : 3.1), z: v.z } : null);
+    const input = v && alive ? controls.drive(dt) : controls.update(dt, alive);
+    if (v && alive) driving(dt, v, input); else if (alive) boarding(input); else fleet.prompt.visible = false;
+    fleet.held.visible = !!me.vehicle;
+    if (me.vehicle) { const h = controls.camera.position; fleet.held.position.set(h.x, h.y - 0.5, h.z - 0.6); fleet.held.rotation.z = -(input.look?.yaw || 0) + (me.vehicle.yaw || 0); }
     if (input.menu && (playing || state.screen === 'shop')) openMenu();
-    Object.assign(me, { x: controls.pos.x, y: controls.pos.y, z: controls.pos.z });
+    if (!me.vehicle) Object.assign(me, { x: controls.pos.x, y: controls.pos.y, z: controls.pos.z });
     if (playing) battle(dt, input, alive);
     army.update(match, playing ? dt : 0);
+    fleet.update(match, playing ? dt : 0);
+    avatar.gun.parent && (avatar.gun.parent.userData.seated = !!me.vehicle);
     avatar.update(me.team, arms.weapon, [`HEALTH ${me.hp}/150`, `ARMOUR ${me.shield}/50`, `WEAPON ${(arms.weapon || 'none').toUpperCase()}`,
       `AMMO ${arms.ammoText()}`, tally('gorillas'), tally('baboons')], dt, { armour: arms.worn('armour'), helmet: arms.worn('helmet'), scope: arms.worn('scope') });
     controls.rig.userData.reach = arms.weapon === 'sniper' ? 0.8 : arms.weapon === 'rifle' ? 0.6 : arms.weapon === 'pistol' ? 0.2 : 0;
@@ -218,21 +238,22 @@ async function boot() {
     flash.visible = shake > 0;
     if (!playing && placeIn > 0 && --placeIn === 0) menu.place(controls.camera);
     const hovered = playing ? [] : (vr ? pointers.map((p) => p.aim()) : [mouseHit()]);
-    const near = canShop();
-    if (near && !openButton.group.visible) {
+    const nearShopNow = canShop();
+    if (nearShopNow && !openButton.group.visible) {
       const s = STATIONS[state.team];
       openButton.draw({ screen: 'open' });
       openButton.group.position.set(s.x, terrain(s.x, s.z) + 1.7, s.z + s.front * 0.6);
       openButton.group.rotation.y = s.front > 0 ? 0 : Math.PI;
     }
-    openButton.group.visible = near;
-    for (const p of pointers) p.laser.visible = vr && (!playing || near);
+    openButton.group.visible = nearShopNow;
+    for (const p of pointers) p.laser.visible = vr && (!playing || nearShopNow);
     menu.highlight(hovered);
-    openButton.highlight(near && vr ? pointers.map((p) => openButton.hit((p.aim(), menu.ray))) : []);
+    openButton.highlight(nearShopNow && vr ? pointers.map((p) => openButton.hit((p.aim(), menu.ray))) : []);
     lost = vr && controls.tracked() < 2 ? lost + dt : 0;
     warning.visible = lost > 2;
     if (playing && !vr) {
-      const text = (near ? 'PRESS E TO OPEN SHOP | ' : '') + guide();
+      const v = match.player.vehicle;
+      const text = v ? `${v.type.toUpperCase()}  health ${Math.ceil(v.hp)}  ${v.type === 'tank' ? 'Molotovs' : 'bombs'} ${v.ammo}  speed ${Math.round(v.speed)}  height ${Math.round(v.y)} | SPACE fire · E get out` : (nearShopNow ? 'PRESS E TO OPEN SHOP | ' : '') + guide();
       if ($('hud').textContent !== text) $('hud').textContent = text;
     }
     const zoom = playing && !vr && zooming && hasSight();
@@ -244,6 +265,39 @@ async function boot() {
     renderer.render(scene, controls.camera);
   });
   $('status').textContent = '';
+
+  // the ray you aim with: head or mouse on a screen, right controller in VR
+  function aimRay() {
+    const vr = renderer.xr.isPresenting, hand = controls.hands.find((h) => h.side > 0);
+    const from = vr ? controls.rig.localToWorld(hand.local.clone()) : controls.camera.getWorldPosition(new THREE.Vector3());
+    return [from, new THREE.Vector3(0, 0, -1).applyQuaternion((vr ? hand.aim : controls.camera).getWorldQuaternion(new THREE.Quaternion()))];
+  }
+  // show a steering wheel beside a free vehicle; clicking it (not just anywhere) climbs in
+  function boarding(input) {
+    const me = match.player;
+    near = match.vehicles.find((v) => v.team === me.team && !v.dead && !v.driver && Math.hypot(v.x - me.x, v.z - me.z) < 7 && Math.abs(v.y - me.y) < 3);
+    fleet.prompt.visible = !!near;
+    const press = input.fire && !clicked;
+    clicked = input.fire;
+    if (!near) return;
+    const d = Math.hypot(me.x - near.x, me.z - near.z) || 1, reach = near.type === 'tank' ? 2.6 : 2;
+    fleet.prompt.position.set(near.x + (me.x - near.x) / d * reach, near.y + 1.5, near.z + (me.z - near.z) / d * reach);
+    fleet.prompt.lookAt(me.x, me.y + 1.6, me.z);
+    const [from, dir] = aimRay(), to = fleet.prompt.position.clone().sub(from);
+    if (to.addScaledVector(dir, -to.dot(dir)).length() < 0.7) {
+      input.fire = false; // aiming at the wheel never shoots
+      if (press && enter(match, me, near)) { sfx.play('attach'); fleet.prompt.visible = false; battle.held = true; }
+    }
+  }
+  function driving(dt, v, input) {
+    v.input = { throttle: input.throttle, yaw: input.look.yaw, pitch: input.look.pitch };
+    if (input.fire) sfx.play(fire(match, v, input.look.pitch) ? (v.type === 'tank' ? 'launch' : 'attach') : 'empty');
+    if ((hum -= dt) <= 0 && Math.abs(v.speed) > 1) { sfx.play('engine', 0.6); hum = 0.3; }
+    if (input.exit && (v.type === 'tank' || (v.speed < 4 && v.y - terrain(v.x, v.z) < 1.5))) {
+      leave(v); const me = match.player;
+      controls.sit(null); controls.spawn(me); Object.assign(controls.pos, { x: me.x, y: me.y, z: me.z });
+    }
+  }
 
   function battle(dt, input, alive) {
     const me = match.player, camera = controls.camera;
@@ -267,7 +321,7 @@ async function boot() {
       const d = Math.min(...match.fires.map((f) => Math.hypot(f.x - me.x, f.z - me.z)));
       sfx.play('fire', 1 - d / 40);
     }
-    if (alive) {
+    if (alive && !me.vehicle) {
       if (input.scope && arms.toggle('scope')) sfx.play('attach');
       // take the enemy flag: squeeze grip next to it, or press F
       if (input.grab || controls.hands.some((h) => h.squeeze && h.world && Math.hypot(h.world.x - match.flags[me.team === 'gorillas' ? 'baboons' : 'gorillas'].x, h.world.z - match.flags[me.team === 'gorillas' ? 'baboons' : 'gorillas'].z) < 1.3)) match.pickUp(me);
@@ -323,11 +377,13 @@ async function boot() {
     match.update(dt);
     for (const e of match.events.splice(0)) {
       const heard = (range) => 1 - Math.hypot(e.x - me.x, e.z - me.z) / range;
+      if (e.type === 'launch') { sfx.play('launch', heard(60)); continue; }
+      if (e.type === 'bomb') { sfx.play('siren', Math.max(0.35, heard(120))); continue; }
       if (e.type === 'throw') { sfx.play('grenade', heard(30)); continue; }
       if (e.type === 'boom') { army.explode(e); sfx.play('boom', heard(50)); continue; }
       if (e.type === 'molotov') { sfx.play('shatter', heard(40)); continue; }
       if (e.type === 'shot') {
-        army.tracer({ x: e.from.x, y: e.from.y + 1, z: e.from.z }, { x: e.to.x, y: e.to.y + 1, z: e.to.z });
+        army.tracer(muzzle(e.from), { x: e.to.x, y: e.to.y + 1, z: e.to.z });
         const near = 1 - Math.hypot(e.from.x - me.x, e.from.z - me.z) / 30;
         if (near > 0.1 && clock <= 0) { sfx.play('pistol', near * 0.35); clock = 0.12; }
       } else if (e.type === 'hurt') { sfx.play('hurt'); shake = 0.45; }
@@ -385,6 +441,11 @@ async function boot() {
     }
     // the ray test uses eye-to-target cover, so you can't shoot through bunkers
     if (best && !canSee(me, best)) best = null;
+    for (const v of match.vehicles) { // vehicles are tough: a hit does little
+      if (v.dead || v.team === me.team) continue;
+      const c = new THREE.Vector3(v.x, v.y + 1.6, v.z).sub(from), t = c.dot(dir);
+      if (t > 0 && t < range && c.addScaledVector(dir, -t).length() < 2.4) { damage(match, v, Math.min(30, GUNS[kind].damage), me); best = null; range = t; break; }
+    }
     const end = dir.clone().multiplyScalar(best ? range : 40).add(from);
     army.tracer(from, end);
     if (best) match.hurt(best, GUNS[kind].damage, me);
