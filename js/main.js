@@ -12,6 +12,7 @@ async function boot() {
   const { createArms, GUNS } = await import('./combat.js');
   const { createAvatar, createArmy } = await import('./actors.js');
   const { createSight } = await import('./scope.js');
+  const { createWristShop } = await import('./wristShop.js');
   const sfx = await import('./sfx.js');
   const { createAtmosphere } = await import('./atmosphere.js');
   const { newInventory, summary } = await import('./shop.js');
@@ -35,6 +36,10 @@ async function boot() {
   const menu = createMenu(scene);
   const avatar = createAvatar(controls), army = createArmy(scene);
   const sight = createSight(controls.camera);
+  const wristShop = createWristShop(controls.rig, controls.camera, avatar.hud); // SHOP buttons, headset only
+  let ahead = 0; // where you last looked while your head was up, so the shop isn't placed out towards your wrist
+  const headAngle = new THREE.Euler();
+  let swallow = false; // the trigger pull that closed a menu is not also a shot
   const { createFleetView } = await import('./vehicleView.js');
   const { TEAMS, TEAM } = await import('./teams.js');
   const { enter, leave, fire, damage, restock } = await import('./vehicles.js');
@@ -143,6 +148,7 @@ async function boot() {
   function startPlaying() {
     playing = true;
     battle.held = true; // the click or trigger that closed a menu must not fire
+    swallow = renderer.xr.isPresenting;
     menu.group.visible = false;
     controls.level();
     if (!renderer.xr.isPresenting) {
@@ -198,14 +204,19 @@ async function boot() {
       new THREE.LineBasicMaterial({ color: 0xffdd77, transparent: true, depthTest: false }));
     laser.renderOrder = 20;
     controller.add(laser);
-        const aim = () => {
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthTest: false }));
+    dot.renderOrder = 23; dot.visible = false; scene.add(dot);
+    const pointer = { laser, dot, controller, over: 0 };
+    const aim = () => {
       menu.ray.ray.origin.setFromMatrixPosition(controller.matrixWorld);
       menu.ray.ray.direction.set(0, 0, -1).transformDirection(controller.matrixWorld);
       return menu.hit(menu.ray);
     };
     controller.addEventListener('selectstart', () => {
-      sfx.unlock(); const b = (!playing && aim()) || (aim(), openButton.group.visible && openButton.hit(menu.ray)); if (b) select(b); });
-    return { aim, laser };
+      sfx.unlock();
+      if (playing && pointer.over >= 0.12 && wristShop.aim(controller, controls.hands[i].side)?.over) { sfx.play('click'); return openShop(); }
+      const b = (!playing && aim()) || (aim(), openButton.group.visible && openButton.hit(menu.ray)); if (b) select(b); });
+    return Object.assign(pointer, { aim });
   });
 
   // Screen: point and click with the mouse
@@ -253,6 +264,17 @@ async function boot() {
     const v = me.vehicle;
     controls.sit(v && alive ? { x: v.x, y: v.y + (v.type === 'tank' ? 3.6 : 3.1), z: v.z } : null);
     const input = v && alive ? controls.drive(dt) : controls.update(dt, alive);
+    if (vr && playing && headAngle.setFromQuaternion(controls.camera.quaternion, 'YXZ').x > -0.3) ahead = headAngle.y;
+    const wristAim = pointers.map((p, i) => {
+      const a = vr && alive && !v ? wristShop.aim(p.controller, controls.hands[i].side) : null;
+      p.over = a?.over ? p.over + dt : 0;
+      if (a?.over) { // pointing at SHOP: that trigger presses the button instead of firing or reloading
+        if (controls.hands[i].side > 0) input.fire = false; else input.reload = false;
+      }
+      return a;
+    });
+    if (swallow) swallow = input.fire; // until that trigger is let go
+    if (swallow) input.fire = false;
     if (v && alive) driving(dt, v, input); else if (alive) boarding(input); else fleet.prompt.visible = false;
     fleet.held.visible = !!me.vehicle;
     if (me.vehicle) { const h = controls.camera.position; fleet.held.position.set(h.x, h.y - 0.5, h.z - 0.6); fleet.held.rotation.z = -(input.look?.yaw || 0) + (me.vehicle.yaw || 0); }
@@ -265,11 +287,14 @@ async function boot() {
     avatar.gun.parent && (avatar.gun.parent.userData.seated = !!me.vehicle);
     avatar.update(me.team, arms.weapon, [`HEALTH ${me.hp}/150`, `ARMOUR ${me.shield}/50`, `WEAPON ${(arms.weapon || 'none').toUpperCase()}`,
       `AMMO ${arms.ammoText()}`, ...TEAMS.map(wrist)], dt, { armour: arms.worn('armour'), helmet: arms.worn('helmet'), scope: arms.worn('scope') });
+    wristShop.update(avatar.arms, controls.hands, vr && playing && !me.dead && !me.vehicle);
+    wristShop.highlight(wristAim.filter((a, i) => a?.over && playing).map((a) => a.button));
     controls.rig.userData.reach = arms.weapon === 'sniper' ? 0.8 : arms.weapon === 'rifle' ? 0.6 : arms.weapon === 'pistol' ? 0.2 : 0;
     flash.material.opacity = shake = Math.max(0, shake - dt);
     flash.visible = shake > 0;
-    if (!playing && placeIn > 0 && --placeIn === 0) menu.place(controls.camera);
-    const hovered = playing ? [] : (vr ? pointers.map((p) => p.aim()) : [mouseHit()]);
+    if (!playing && placeIn > 0 && --placeIn === 0) menu.place(controls.camera, state.screen === 'shop', vr ? controls.rig.rotation.y : null, ahead);
+    const reach = []; // how far along each pointer the thing it is on lies
+    const hovered = playing ? [] : (vr ? pointers.map((p, i) => { const b = p.aim(); reach[i] = b?.distance; return b; }) : [mouseHit()]);
     const nearShopNow = canShop();
     if (nearShopNow && !openButton.group.visible) {
       const s = STATIONS[state.team];
@@ -278,9 +303,17 @@ async function boot() {
       openButton.group.rotation.y = s.front > 0 ? 0 : Math.PI;
     }
     openButton.group.visible = nearShopNow;
-    for (const p of pointers) p.laser.visible = vr && (!playing || nearShopNow);
     menu.highlight(hovered);
-    openButton.highlight(nearShopNow && vr ? pointers.map((p) => openButton.hit((p.aim(), menu.ray))) : []);
+    openButton.highlight(nearShopNow && vr ? pointers.map((p, i) => {
+      p.aim(); const b = openButton.hit(menu.ray); if (b) reach[i] = b.distance; return b; }) : []);
+    pointers.forEach((p, i) => {
+      const wristAt = playing ? wristAim[i] : null;
+      if (wristAt?.over) reach[i] = wristAt.distance;
+      p.laser.visible = vr && (!playing || nearShopNow || !!wristAt);
+      p.laser.scale.z = (reach[i] ?? wristAt?.distance ?? 3) / 3; // the beam stops on what you point at
+      p.dot.visible = p.laser.visible && reach[i] !== undefined;
+      if (p.dot.visible) p.dot.position.set(0, 0, -reach[i]).applyMatrix4(p.controller.matrixWorld);
+    });
     lost = vr && controls.tracked() < 2 ? lost + dt : 0;
     warning.visible = lost > 2;
     if (playing && !vr) {
