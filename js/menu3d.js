@@ -45,7 +45,8 @@ export function createMenu(scene) {
     buttons.push({ button: g, block, color });
   }
   function drawShop({ inv, message, load }) {
-    add(label([`WEAPON SHOP    COINS: ${inv.coins}`, message || load || `Armour ${shield(inv)}/50`, 'Inventory: ' + summary(inv)], 2.5, 0.36, 46, 'rgba(12,20,26,0.95)', 11), 0, 0.72, 0);
+    const title = add(label([`WEAPON SHOP    COINS: ${inv.coins}`, message || load || `Armour ${shield(inv)}/50`, 'Inventory: ' + summary(inv)], 2.5, 0.36, 46, 'rgba(12,20,26,0.95)', 11), 0, 0.72, 0);
+    title.onBeforeRender = (renderer) => renderer.clearDepth(); // then the item models are drawn over the scenery
     ITEMS.forEach((item, i) => {
       const x = (i % 7 - 3) * 0.49, y = i < 7 ? 0.22 : -0.45;
       add(label([item.name, `${item.price} coins`, item.note || `have ${inv.owned[item.id] || 0}`], 0.47, 0.65, 34, 'rgba(30,48,58,0.95)', 11), x, y, -0.01);
@@ -61,6 +62,7 @@ export function createMenu(scene) {
     ['scope', 'armour', 'helmet'].forEach((id, i) => button('wear:' + id,
       `${id.toUpperCase()}: ${!inv.owned[id] ? '-' : inv.off[id] ? 'OFF' : 'ON'}`, '#37505e', (i - 1) * 0.72, -0.84, 0.68));
     button('close', 'CLOSE SHOP', '#b33a2c', 0, -1.07, 1.1);
+    button('close', 'X CLOSE', '#b33a2c', 1.52, 0.72, 0.5); // a second one beside the title, at eye level
   }
   function draw(state) {
     group.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
@@ -88,12 +90,17 @@ export function createMenu(scene) {
       y -= 0.23;
     }
   }
-  // Put the menu 2 m in front of the player's head, facing them
-  function place(camera) {
+  // Put the menu in front of the player's head, facing them. The wide shop sits a little further and higher.
+  function place(camera, shop = false, rigYaw = null, ahead = 0) {
     const head = camera.getWorldPosition(new THREE.Vector3());
     const dir = camera.getWorldDirection(new THREE.Vector3());
     dir.y = 0; dir.normalize();
-    group.position.set(head.x + dir.x * 2, head.y - 0.15, head.z + dir.z * 2);
+    if (shop && rigYaw !== null) { // use where you were facing, unless you have since turned right round
+      const yaw = rigYaw + ahead, before = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+      if (before.dot(dir) > 0.35) dir.copy(before);
+    }
+    const far = shop ? 2.3 : 2;
+    group.position.set(head.x + dir.x * far, head.y - (shop ? 0 : 0.15), head.z + dir.z * far);
     group.rotation.set(0, Math.atan2(-dir.x, -dir.z), 0);
     group.updateMatrixWorld(true);
   }
@@ -101,7 +108,9 @@ export function createMenu(scene) {
   function hit(raycaster) {
     if (!group.visible) return null;
     const found = raycaster.intersectObjects(buttons.map((b) => b.block))[0];
-    return found ? buttons.find((b) => b.block === found.object) : null;
+    const button = found ? buttons.find((b) => b.block === found.object) : null;
+    if (button) button.distance = found.distance;
+    return button;
   }
   function highlight(active) {
     for (const b of buttons) {
