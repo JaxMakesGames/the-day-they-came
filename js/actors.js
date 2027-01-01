@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { model, flagModel } from './models.js';
 import { createScope } from './scope.js';
 import { SPECIES } from './species.js';
+import { BOUNDS } from './world.js';
 const lambert = (color) => new THREE.MeshLambertMaterial({ color });
 const FUR = { gorillas: 0x33302e, baboons: 0xe6e2d8 }, SKIN = { gorillas: 0x6b5d54, baboons: 0x8a6f68 };
 
@@ -242,7 +243,7 @@ export function createArmy(scene) {
   function fire(fires) {
     let nf = 0, ns = 0;
     const put = (mesh, n, x, y, z, sx, sy) => {
-      dummy.position.set(Math.max(-190, Math.min(31, x)), y, Math.max(-115, Math.min(115, z)));
+      dummy.position.set(Math.max(BOUNDS.x0, Math.min(BOUNDS.x1, x)), y, Math.max(-BOUNDS.z, Math.min(BOUNDS.z, z)));
       dummy.scale.set(sx, sy, sx); dummy.updateMatrix(); mesh.setMatrixAt(n, dummy.matrix);
     };
     fires.forEach((f, i) => {

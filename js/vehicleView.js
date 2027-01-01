@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeParts } from './actors.js';
 import { STATS, BLAST } from './vehicles.js';
+import { terrain } from './world.js';
 const PAINT = { gorillas: [0x4d6a33, 0x3a5226], baboons: [0xe4e2da, 0xb9b8b0] };
 
 function tankParts([a, b]) {
@@ -48,7 +49,10 @@ export function createFleetView(scene, rig) {
   const prompt = steering(), held = steering();
   prompt.scale.setScalar(1.6); scene.add(prompt); rig.add(held);
   let time = 0;
-  function update(match, dt) {
+  const flame = new THREE.ConeGeometry(0.34, 2.2, 8); flame.rotateX(-Math.PI / 2); flame.translate(0, 0, -1.1);
+  const burn = new THREE.MeshBasicMaterial({ color: 0xff9a3a, transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending });
+  // own = the vehicle you are sitting in. In VR it is never tilted, which keeps the cockpit steady
+  function update(match, dt, own, vr) {
     time += dt;
     let puff = 0;
     match.vehicles.forEach((v, i) => {
@@ -56,10 +60,30 @@ export function createFleetView(scene, rig) {
       if (!mesh) {
         mesh = new THREE.Mesh(mergeParts((v.type === 'tank' ? tankParts : jetParts)(PAINT[v.team])), painted());
         mesh.rotation.order = 'YXZ'; scene.add(mesh); meshes.set(i, mesh);
+        mesh.userData.move = { pitch: 0, roll: 0, yaw: v.yaw, kick: 0, cool: 0 };
+        if (v.type === 'plane') mesh.userData.burners = [-0.5, 0.5].map((x) => { const f = new THREE.Mesh(flame, burn); f.position.set(x, 1.55, -4.9); f.visible = false; mesh.add(f); return f; });
         if (v.type === 'plane') mesh.userData.load = [-2, 0, 2].map((x) => { const b = new THREE.Mesh(bombShape, painted()); b.position.set(x, x ? 1.05 : 0.75, -0.9); mesh.add(b); return b; });
       }
-      mesh.position.set(v.x, v.y, v.z);
-      mesh.rotation.set(v.falling ? 0.6 : -v.pitch, v.yaw, v.dead ? 0.25 : v.falling ? time * 4 : 0);
+      // suspension, engine shake, recoil and banking: looks only, the driving itself is unchanged
+      const move = mesh.userData.move, steady = v === own && vr, ease = Math.min(1, dt * 5);
+      if (v.cool > move.cool + 0.3 && v.type === 'tank') move.kick = 0.35;
+      move.cool = v.cool; move.kick = Math.max(0, move.kick - dt * 1.2);
+      let pitch = 0, roll = 0, bob = 0;
+      if (v.type === 'tank' && !v.dead) {
+        const sx = Math.sin(v.yaw), sz = Math.cos(v.yaw), slope = (a, b) => Math.max(-0.16, Math.min(0.16, Math.atan2(terrain(v.x + a, v.z + b) - terrain(v.x - a, v.z - b), 5)));
+        pitch = -slope(sx * 2.5, sz * 2.5) - move.kick * 0.12; roll = slope(sz * 2.5, -sx * 2.5);
+        bob = v.driver ? Math.sin(time * 31 + i) * 0.012 + Math.abs(Math.sin(time * 9 + i)) * Math.abs(v.speed) * 0.006 : 0;
+      } else if (v.type === 'plane' && dt > 0) {
+        const turn = Math.atan2(Math.sin(v.yaw - move.yaw), Math.cos(v.yaw - move.yaw)) / dt;
+        if (v.y - terrain(v.x, v.z) > 3) roll = Math.max(-0.6, Math.min(0.6, -turn * 0.55));
+      }
+      move.yaw = v.yaw;
+      move.pitch += (pitch - move.pitch) * ease; move.roll += (roll - move.roll) * ease;
+      if (steady) { move.pitch = move.roll = bob = 0; }
+      const back = steady ? 0 : move.kick * 0.5;
+      mesh.position.set(v.x - Math.sin(v.yaw) * back, v.y + bob, v.z - Math.cos(v.yaw) * back);
+      mesh.rotation.set(v.falling ? 0.6 : -v.pitch + move.pitch, v.yaw, v.dead ? 0.25 : v.falling ? time * 4 : move.roll);
+      mesh.userData.burners?.forEach((f) => { f.visible = !v.dead && v.speed > 8; f.scale.set(1, 1, 0.3 + v.speed / 40 + Math.random() * 0.25); });
       mesh.material.color.set(v.dead ? 0x2a2622 : v.hit > 0 ? 0xff7060 : 0xffffff);
       mesh.userData.load?.forEach((b, n) => { b.visible = n < v.ammo; });
       if (v.dead || v.falling || v.hp < STATS[v.type].hp * 0.5) for (let k = 0; k < 4 && puff < 40; k++) {

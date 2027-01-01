@@ -1,5 +1,6 @@
 // All sounds are generated in code, so there are no audio files to lose.
-let ctx, out, noiseBuffer, level = 0.7;
+let ctx, out, dest, noiseBuffer, level = 0.7;
+const ears = { x: 0, y: 1.6, z: 0 };
 export function setVolume(percent) { level = percent / 100; if (out) out.gain.value = level * 2.5; }
 export function unlock() { // browsers only allow audio after a click or trigger press
   if (!ctx) {
@@ -7,6 +8,7 @@ export function unlock() { // browsers only allow audio after a click or trigger
     out = ctx.createGain(); setVolume(level * 100);
     out.connect(ctx.createDynamicsCompressor()).connect(ctx.destination);
     // the compressor node above keeps many sounds at once from getting loud
+    dest = out;
     noiseBuffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const d = noiseBuffer.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -17,7 +19,7 @@ function voice(source, length, volume, delay) {
   const g = ctx.createGain(), t = ctx.currentTime + delay;
   g.gain.setValueAtTime(volume, t);
   g.gain.exponentialRampToValueAtTime(0.001, t + length);
-  source.connect(g).connect(out);
+  source.connect(g).connect(dest);
   source.start(t); source.stop(t + length);
 }
 function tone(f, to, length, volume, delay = 0, type = 'triangle') {
@@ -33,8 +35,30 @@ function noise(cut, length, volume, delay = 0) {
   s.connect(f);
   const g = ctx.createGain(), t = ctx.currentTime + delay;
   g.gain.setValueAtTime(volume, t); g.gain.exponentialRampToValueAtTime(0.001, t + length);
-  f.connect(g).connect(out);
-  s.start(t); s.stop(t + length);
+  f.connect(g).connect(dest);
+  s.start(t, Math.random() * 0.4); s.stop(t + length);
+}
+// A sound placed in the world, so it comes from the right direction (headphones and headset).
+// Loudness is still worked out by the game; this only handles direction.
+function panner(hrtf) {
+  const p = ctx.createPanner();
+  p.panningModel = hrtf ? 'HRTF' : 'equalpower'; p.rolloffFactor = 0;
+  p.connect(out); return p;
+}
+function move(node, at) {
+  if (node.positionX) { node.positionX.value = at.x; node.positionY.value = at.y ?? ears.y; node.positionZ.value = at.z; }
+  else node.setPosition(at.x, at.y ?? ears.y, at.z);
+}
+// where your head is and which way it faces
+export function listen(pos, forward, up) {
+  Object.assign(ears, { x: pos.x, y: pos.y, z: pos.z });
+  if (!ctx) return;
+  const l = ctx.listener;
+  if (l.positionX) {
+    move(l, pos);
+    l.forwardX.value = forward.x; l.forwardY.value = forward.y; l.forwardZ.value = forward.z;
+    l.upX.value = up.x; l.upY.value = up.y; l.upZ.value = up.z;
+  } else { l.setPosition(pos.x, pos.y, pos.z); l.setOrientation(forward.x, forward.y, forward.z, up.x, up.y, up.z); }
 }
 const SOUNDS = {
   step: (v) => noise(1200, 0.12, 0.8 * v), push: (v) => noise(1600, 0.16, 0.8 * v),
@@ -47,21 +71,102 @@ const SOUNDS = {
   grenade: (v) => { tone(2000, 1500, 0.05, 0.2 * v); noise(1000, 0.2, 0.2 * v, 0.08); }, boom: (v) => { noise(600, 0.9, 0.8 * v); tone(100, 30, 0.7, 0.5 * v); },
   hurt: () => tone(240, 110, 0.18, 0.35, 0, 'sawtooth'),
   attach: () => { noise(2500, 0.05, 0.4); tone(700, 1100, 0.08, 0.2, 0.08); }, flag: () => { tone(440, 660, 0.25, 0.3); tone(660, 880, 0.3, 0.25, 0.2); },
-  thunder: (v) => noise(220, 1.8, 0.7 * v),
+  thunder: (v) => { noise(2400, 0.18, 0.35 * v); noise(240, 2.8, 1.0 * v, 0.06); noise(130, 3.5, 0.9 * v, 0.5); tone(60, 28, 2.6, 0.5 * v, 0.2); },
+  rumble: (v) => { noise(90, 4.5, 1.0 * v); tone(38, 24, 4, 0.6 * v); noise(160, 2.5, 0.5 * v, 1.2); },
+  creak: (v) => { tone(210, 150, 0.7, 0.07 * v, 0, 'sawtooth'); tone(167, 240, 0.9, 0.05 * v, 0.5, 'sawtooth'); noise(700, 0.2, 0.2 * v, 1.3); },
+  howl: (v) => { tone(310, 520, 1.4, 0.07 * v, 0, 'sine'); tone(520, 260, 2.6, 0.09 * v, 1.3, 'sine'); tone(466, 236, 2.4, 0.04 * v, 1.6, 'sine'); },
+  volley: (v) => { for (let i = 0; i < 9; i++) noise(700, 0.14, (0.25 + Math.random() * 0.25) * v, i * 0.11 + Math.random() * 0.07); },
+  horn: (v) => { tone(98, 96, 2.8, 0.16 * v, 0, 'sawtooth'); tone(147, 143, 2.6, 0.08 * v, 0.1, 'sawtooth'); },
+  crackle: (v) => { for (let i = 0; i < 4; i++) noise(1500 + Math.random() * 4000, 0.025, (0.1 + Math.random() * 0.25) * v, Math.random() * 0.3); noise(420, 0.45, 0.16 * v); },
   distant: (v) => { for (const [d, k] of [[0, 1], [0.45, 0.5], [1.0, 0.25]]) noise(380, 1.6, 0.9 * v * k, d); tone(75, 30, 1.4, 0.6 * v); },
   sniper: (v) => { noise(3500, 0.1, 0.7 * v); noise(700, 0.6, 0.7 * v, 0.02); tone(180, 45, 0.3, 0.45 * v); },
   bolt: () => { for (const [d, f] of [[0.35, 2500], [0.6, 1400], [0.95, 1700], [1.25, 3000]]) noise(f, 0.07, 0.35, d); },
   shatter: (v) => { noise(5000, 0.25, 0.5 * v); tone(2200, 900, 0.15, 0.2 * v); noise(600, 0.7, 0.5 * v, 0.05); },
   fire: (v) => { noise(900, 0.4, 0.22 * v); noise(3000, 0.03, 0.3 * v, 0.1); noise(2200, 0.02, 0.25 * v, 0.27); },
   launch: (v) => { noise(900, 0.35, 0.8 * v); tone(140, 60, 0.3, 0.4 * v); }, siren: (v) => { tone(900, 500, 0.7, 0.25 * v); tone(900, 500, 0.7, 0.25 * v, 0.8); },
-  engine: (v) => { noise(260, 0.35, 0.5 * v); tone(70, 60, 0.3, 0.2 * v); },
   win: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.3, 0.3, i * 0.18)), lose: () => [392, 330, 262, 196].forEach((f, i) => tone(f, f, 0.35, 0.3, i * 0.22))
 };
+// ---- wind: a low bed, slow gusts and a thin whistle that comes and goes ----
 let wind;
-export function ambience() { // one quiet looping wind, started once
-  if (!ctx || wind) return;
-  wind = ctx.createBufferSource(); wind.buffer = noiseBuffer; wind.loop = true;
-  const f = ctx.createBiquadFilter(), g = ctx.createGain(); f.type = 'lowpass'; f.frequency.value = 260; g.gain.value = 0.05;
-  wind.connect(f).connect(g).connect(out); wind.start();
+function loop(type, frequency, q, gain) {
+  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  s.buffer = noiseBuffer; s.loop = true; f.type = type; f.frequency.value = frequency; f.Q.value = q; g.gain.value = gain;
+  s.connect(f).connect(g).connect(out); s.start(0, Math.random());
+  return { f, g };
 }
-export function play(name, volume = 1) { if (ctx && level && volume > 0.03) SOUNDS[name](Math.min(1, volume)); }
+function wobble(param, rate, depth) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.value = rate; g.gain.value = depth; o.connect(g).connect(param); o.start();
+}
+export function ambience() { // started once
+  if (!ctx || wind) return;
+  wind = true;
+  loop('lowpass', 260, 0.7, 0.06);
+  const gust = loop('bandpass', 420, 1.2, 0.045);
+  wobble(gust.g.gain, 0.09, 0.035); wobble(gust.f.frequency, 0.057, 190);
+  const whistle = loop('bandpass', 860, 22, 0.05);
+  wobble(whistle.g.gain, 0.071, 0.05); wobble(whistle.f.frequency, 0.043, 160); wobble(whistle.f.frequency, 0.31, 24);
+}
+// ---- now and then something happens out there ----
+let nextEvent = 9, nextCrackle = 0, thunderIn = -1;
+const EVENTS = ['rumble', 'howl', 'creak', 'volley', 'rumble', 'horn', 'volley'];
+export function lightning() { thunderIn = 0.6 + Math.random() * 2.2; } // thunder follows the flash
+export function environment(dt, fires) {
+  if (!ctx) return;
+  const around = (d) => { const a = Math.random() * Math.PI * 2; return { x: ears.x + Math.cos(a) * d, y: ears.y + 2, z: ears.z + Math.sin(a) * d }; };
+  if (thunderIn >= 0 && (thunderIn -= dt) < 0) play('thunder', 0.6 + Math.random() * 0.4, around(30));
+  if ((nextEvent -= dt) <= 0) {
+    nextEvent = 8 + Math.random() * 13;
+    play(EVENTS[(Math.random() * EVENTS.length) | 0], 0.5 + Math.random() * 0.4, around(30));
+  }
+  if ((nextCrackle -= dt) <= 0) { // the nearest burning thing
+    nextCrackle = 0.28;
+    let best = null, d = 30;
+    for (const f of fires) { const q = Math.hypot(f.x - ears.x, f.z - ears.z); if (q < d) { d = q; best = f; } }
+    if (best) play('crackle', 1 - d / 32, best);
+  }
+}
+// ---- vehicle engines: a few continuous voices shared by the nearest vehicles ----
+let engines;
+function engine() {
+  const pan = panner(false), gain = ctx.createGain(), low = ctx.createOscillator(), whine = ctx.createOscillator(), whineGain = ctx.createGain();
+  const noise = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), track = ctx.createGain(), beat = ctx.createOscillator(), depth = ctx.createGain(), lowFilter = ctx.createBiquadFilter();
+  gain.gain.value = 0; gain.connect(pan);
+  low.type = 'sawtooth'; lowFilter.type = 'lowpass'; lowFilter.frequency.value = 220; low.connect(lowFilter).connect(gain);
+  whine.type = 'sine'; whineGain.gain.value = 0; whine.connect(whineGain).connect(gain);
+  noise.buffer = noiseBuffer; noise.loop = true; noise.connect(filter).connect(track).connect(gain);
+  beat.type = 'square'; depth.gain.value = 0; beat.connect(depth).connect(track.gain); // clank of the tracks
+  for (const n of [low, whine, noise, beat]) n.start();
+  return { pan, gain, low, lowFilter, whine, whineGain, filter, track, beat, depth, vehicle: null };
+}
+export function vehicleAudio(vehicles, mine, on) {
+  if (!ctx) return;
+  engines ||= Array.from({ length: 4 }, engine);
+  const t = ctx.currentTime, set = (p, v) => p.setTargetAtTime(v, t, 0.08);
+  const loud = !on || !level ? [] : vehicles.filter((v) => !v.dead && (v.driver || v.speed > 1))
+    .map((v) => ({ v, d: Math.hypot(v.x - ears.x, v.y - ears.y, v.z - ears.z) }))
+    .filter((o) => o.v === mine || o.d < (o.v.type === 'plane' ? 150 : 70))
+    .sort((a, b) => (a.v === mine ? -1 : b.v === mine ? 1 : a.d - b.d)).slice(0, engines.length);
+  engines.forEach((e, i) => {
+    const o = loud[i];
+    if (!o) return set(e.gain.gain, 0);
+    const v = o.v, jet = v.type === 'plane', speed = Math.abs(v.speed), range = jet ? 150 : 70;
+    move(e.pan, v === mine ? { x: ears.x, y: ears.y - 1, z: ears.z } : v);
+    set(e.gain.gain, v === mine ? 0.16 : 0.34 * (1 - o.d / range) ** 2);
+    set(e.low.frequency, jet ? 70 + speed * 1.5 : 34 + speed * 4.5);
+    set(e.lowFilter.frequency, jet ? 320 : 150 + speed * 14);
+    set(e.whine.frequency, 520 + speed * 30);
+    set(e.whineGain.gain, jet ? 0.04 + speed * 0.002 : 0);
+    e.filter.type = jet ? 'bandpass' : 'lowpass';
+    set(e.filter.frequency, jet ? 420 + speed * 38 : 520);
+    set(e.track.gain, jet ? 0.35 + speed * 0.012 : 0.25);
+    set(e.beat.frequency, Math.max(1, speed * 1.9));
+    set(e.depth.gain, jet ? 0 : Math.min(0.35, speed * 0.06));
+  });
+}
+export function play(name, volume = 1, at = null) {
+  if (!ctx || !level || volume <= 0.03) return;
+  if (at) { const p = panner(true); move(p, at); dest = p; setTimeout(() => p.disconnect(), 7000); }
+  SOUNDS[name](Math.min(1, volume));
+  dest = out;
+}

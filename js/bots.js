@@ -1,6 +1,6 @@
 // The 50 v 50 battle and Capture the Flag. No graphics, so matches can be simulated.
 import { createFleet, updateVehicles, enter, damage } from './vehicles.js';
-import { BASES, BOUNDS, boxes, terrain, floorAt, step } from './world.js';
+import { BASES, BOUNDS, boxesNear, terrain, floorAt, step } from './world.js';
 export const TARGET = 250, CAPTURES = 5;
 const TEAMS = ['gorillas', 'baboons'], other = (t) => (t === 'gorillas' ? 'baboons' : 'gorillas');
 const LANES = [-30, -22, -14, -6, 4, 12, 22];
@@ -17,7 +17,7 @@ export function canSee(a, b) {
   for (let i = 1; i < n; i++) {
     const t = i / n, x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t, y = a.y + (b.y - a.y) * t + 1.3;
     if (y < terrain(x, z)) return false;
-    for (const q of boxes) if (q.solid && y > q.y && y < q.y + q.h && Math.abs(x - q.x) < q.w / 2 && Math.abs(z - q.z) < q.d / 2) return false;
+    for (const q of boxesNear(x, z)) if (q.solid && y > q.y && y < q.y + q.h && Math.abs(x - q.x) < q.w / 2 && Math.abs(z - q.z) < q.d / 2) return false;
   }
   return true;
 }
@@ -180,8 +180,11 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG') {
     }
     if (!u.goal || dist(u, u.goal) < 3) { // guards roam their base, patrols roam the whole field
       const h = flagHome(u.team);
+      // a few patrols range out into the new ground: west front, north and south trenches
       u.goal = u.role === 'defend' ? { x: h.x + rnd() * 24 - 8, z: h.z * (0.6 + rnd() * 0.38) }
-        : { x: u.id % 10 === 3 ? -70 - rnd() * 90 : LANES[Math.floor(rnd() * 7)], z: (rnd() - 0.5) * 110 };
+        : u.id % 10 === 3 ? { x: -70 - rnd() * 240, z: (rnd() - 0.5) * 220 }
+          : u.id % 20 === 7 ? { x: -20 - rnd() * 150, z: (rnd() < 0.5 ? -1 : 1) * (130 + rnd() * 70) }
+            : { x: LANES[Math.floor(rnd() * 7)], z: (rnd() - 0.5) * 110 };
     }
     return u.goal;
   }

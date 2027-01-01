@@ -6,13 +6,14 @@ async function boot() {
   const THREE = await import('three');
   const { createScene } = await import('./scene.js');
   const { createControls } = await import('./controls.js');
-  const { nearShop, STATIONS, BASES, terrain, floorAt, touching } = await import('./world.js');
+  const { nearShop, STATIONS, BASES, terrain, floorAt, touching, campfires } = await import('./world.js');
   const { addStations } = await import('./stations.js');
   const { createMatch, canSee, muzzle, TARGET, CAPTURES } = await import('./bots.js');
   const { createArms, GUNS } = await import('./combat.js');
   const { createAvatar, createArmy } = await import('./actors.js');
   const { createSight } = await import('./scope.js');
   const sfx = await import('./sfx.js');
+  const { createAtmosphere } = await import('./atmosphere.js');
   const { newInventory, summary } = await import('./shop.js');
   const { createMenu, label } = await import('./menu3d.js');
   const { press, defaults } = await import('./menuData.js');
@@ -37,7 +38,19 @@ async function boot() {
   const { createFleetView } = await import('./vehicleView.js');
   const { enter, leave, fire, damage, restock } = await import('./vehicles.js');
   const fleet = createFleetView(scene, controls.rig);
-  let near = null, clicked = false, hum = 0;
+  let near = null, clicked = false;
+  const atmosphere = createAtmosphere(scene);
+  const vignette = document.createElement('div'); vignette.id = 'vignette'; renderer.domElement.after(vignette); // darkened screen edges (not in VR)
+  const eyeAt = new THREE.Vector3(), eyeForward = new THREE.Vector3(), eyeUp = new THREE.Vector3(), eyeTurn = new THREE.Quaternion();
+  const surroundings = (dt, struck, vr) => { // effects and sound that follow your head
+    controls.camera.getWorldPosition(eyeAt); controls.camera.getWorldQuaternion(eyeTurn);
+    eyeForward.set(0, 0, -1).applyQuaternion(eyeTurn); eyeUp.set(0, 1, 0).applyQuaternion(eyeTurn);
+    sfx.listen(eyeAt, eyeForward, eyeUp);
+    atmosphere.update(dt, match, eyeAt, vr, Math.atan2(-eyeForward.x, -eyeForward.z));
+    if (struck) sfx.lightning();
+    sfx.environment(dt, [...match.fires, ...campfires]);
+    sfx.vehicleAudio(match.vehicles, match.player.vehicle, playing);
+  };
   let bannerTime = 0, match, arms, grenade = null, pulling = 0, bottle = null, shake = 0, clock = 0;
   function newMatch(side) { // choosing a team starts a fresh battle
     match = createMatch(side, Math.random, state.settings.mode);
@@ -47,7 +60,7 @@ async function boot() {
     respawn();
   }
   const tally = (t) => `${t.toUpperCase()} ${match.mode === 'FLAG' ? match.caps[t] + '/' + CAPTURES + ' flags' : match.score[t] + '/' + TARGET}`;
-  let rumble = 30, quake = 0, crackle = 0, held = false;
+  let rumble = 30, quake = 0, held = false;
   const handLast = new THREE.Vector3(), handSpeed = new THREE.Vector3();
   const hasSight = () => arms.worn('scope') && ['rifle', 'pistol', 'sniper'].includes(arms.weapon);
   function respawn() {
@@ -216,7 +229,7 @@ async function boot() {
   renderer.setAnimationLoop((time) => {
     const dt = Math.min(0.05, (time - last) / 1000 || 0);
     last = time;
-    update(time, match.player);
+    const struck = update(time, match.player, renderer.xr.isPresenting);
     const vr = renderer.xr.isPresenting;
     const me = match.player, alive = playing && !me.dead;
     const v = me.vehicle;
@@ -229,7 +242,8 @@ async function boot() {
     if (!me.vehicle) Object.assign(me, { x: controls.pos.x, y: controls.pos.y, z: controls.pos.z });
     if (playing) battle(dt, input, alive);
     army.update(match, playing ? dt : 0);
-    fleet.update(match, playing ? dt : 0);
+    fleet.update(match, playing ? dt : 0, me.vehicle, vr);
+    surroundings(dt, struck, vr);
     avatar.gun.parent && (avatar.gun.parent.userData.seated = !!me.vehicle);
     avatar.update(me.team, arms.weapon, [`HEALTH ${me.hp}/150`, `ARMOUR ${me.shield}/50`, `WEAPON ${(arms.weapon || 'none').toUpperCase()}`,
       `AMMO ${arms.ammoText()}`, tally('gorillas'), tally('baboons')], dt, { armour: arms.worn('armour'), helmet: arms.worn('helmet'), scope: arms.worn('scope') });
@@ -258,6 +272,8 @@ async function boot() {
     }
     const zoom = playing && !vr && zooming && hasSight();
     const zoomFov = arms.weapon === 'sniper' ? 8 : 14;
+    // desktop only: a shiver from the tank engine. Never in VR, where moving the view causes nausea
+    if (playing && !vr && me.vehicle?.type === 'tank') controls.camera.position.y += Math.sin(time * 0.05) * Math.min(0.012, Math.abs(me.vehicle.speed) * 0.002);
     if (playing && !vr && quake > 0) controls.camera.position.x += Math.sin(time * 0.09) * quake * 0.04, controls.camera.position.y += Math.cos(time * 0.11) * quake * 0.04;
     sight.group.visible = zoom;
     if (vr) avatar.scope.render(renderer, scene, controls.camera, zoomFov);
@@ -292,7 +308,6 @@ async function boot() {
   function driving(dt, v, input) {
     v.input = { throttle: input.throttle, yaw: input.look.yaw, pitch: input.look.pitch };
     if (input.fire) sfx.play(fire(match, v, input.look.pitch) ? (v.type === 'tank' ? 'launch' : 'attach') : 'empty');
-    if ((hum -= dt) <= 0 && Math.abs(v.speed) > 1) { sfx.play('engine', 0.6); hum = 0.3; }
     if (input.exit && (v.type === 'tank' || (v.speed < 4 && v.y - terrain(v.x, v.z) < 1.5))) {
       leave(v); const me = match.player;
       controls.sit(null); controls.spawn(me); Object.assign(controls.pos, { x: me.x, y: me.y, z: me.z });
@@ -315,11 +330,6 @@ async function boot() {
     if (quake > 0) { // shaking a headset view causes nausea, so VR gets a controller rumble
       if (renderer.xr.isPresenting) for (const h of controls.hands) { if (quake === 0.7) h.source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.3, 250); }
       quake -= dt;
-    }
-    if ((crackle -= dt) <= 0 && match.fires.length) {
-      crackle = 0.3;
-      const d = Math.min(...match.fires.map((f) => Math.hypot(f.x - me.x, f.z - me.z)));
-      sfx.play('fire', 1 - d / 40);
     }
     if (alive && !me.vehicle) {
       if (input.scope && arms.toggle('scope')) sfx.play('attach');
@@ -357,7 +367,8 @@ async function boot() {
       if ((grenade.fuse -= dt) <= 0) {
         for (const u of match.units) if (Math.hypot(u.x - grenade.x, u.y - grenade.y, u.z - grenade.z) < 5) match.hurt(u, 110, me);
         army.explode(grenade);
-        sfx.play('boom', 1 - Math.hypot(me.x - grenade.x, me.z - grenade.z) / 60);
+        sfx.play('boom', 1 - Math.hypot(me.x - grenade.x, me.z - grenade.z) / 60, grenade);
+        shudder(grenade);
         grenade = null; army.nade.visible = false;
       }
     }
@@ -370,22 +381,22 @@ async function boot() {
       if (bottle.y <= ground + 0.1 || bottle.life <= 0 || touching(bottle.x, bottle.y, bottle.z)) {
         // nothing burns outside the map or in the sea
         if (bottle.x < 28 && match.addFire(bottle.x, floorAt(bottle.x, bottle.z, bottle.y), bottle.z, me))
-          sfx.play('shatter', 1 - Math.hypot(me.x - bottle.x, me.z - bottle.z) / 50);
+          sfx.play('shatter', 1 - Math.hypot(me.x - bottle.x, me.z - bottle.z) / 50, bottle);
         bottle = null; army.bottle.visible = false;
       }
     }
     match.update(dt);
     for (const e of match.events.splice(0)) {
       const heard = (range) => 1 - Math.hypot(e.x - me.x, e.z - me.z) / range;
-      if (e.type === 'launch') { sfx.play('launch', heard(60)); continue; }
-      if (e.type === 'bomb') { sfx.play('siren', Math.max(0.35, heard(120))); continue; }
-      if (e.type === 'throw') { sfx.play('grenade', heard(30)); continue; }
-      if (e.type === 'boom') { army.explode(e); sfx.play('boom', heard(50)); continue; }
-      if (e.type === 'molotov') { sfx.play('shatter', heard(40)); continue; }
+      if (e.type === 'launch') { sfx.play('launch', heard(60), e); continue; }
+      if (e.type === 'bomb') { sfx.play('siren', Math.max(0.35, heard(120)), e); continue; }
+      if (e.type === 'throw') { sfx.play('grenade', heard(30), e); continue; }
+      if (e.type === 'boom') { army.explode(e); sfx.play('boom', heard(90), e); shudder(e); continue; }
+      if (e.type === 'molotov') { sfx.play('shatter', heard(40), e); continue; }
       if (e.type === 'shot') {
         army.tracer(muzzle(e.from), { x: e.to.x, y: e.to.y + 1, z: e.to.z });
         const near = 1 - Math.hypot(e.from.x - me.x, e.from.z - me.z) / 30;
-        if (near > 0.1 && clock <= 0) { sfx.play('pistol', near * 0.35); clock = 0.12; }
+        if (near > 0.1 && clock <= 0) { sfx.play('pistol', near * 0.35, e.from); clock = 0.12; }
       } else if (e.type === 'hurt') { sfx.play('hurt'); shake = 0.45; }
       else if (e.type === 'kill') {
         if (e.by.isPlayer) state.inv.coins += 50;
@@ -395,6 +406,15 @@ async function boot() {
       else if (e.type === 'newmatch') { state.inv = newInventory(); arms = createArms(state.inv, me); }
       else { showBanner('VICTORY: ' + e.team.toUpperCase() + ' WIN!'); bannerTime = 0; sfx.play(e.team === me.team ? 'win' : 'lose'); }
     }
+  }
+
+  // a nearby blast shakes the screen view, or buzzes the controllers in VR
+  function shudder(at) {
+    const d = Math.hypot(at.x - match.player.x, at.z - match.player.z);
+    if (d > 35) return;
+    const strength = 1 - d / 35;
+    if (renderer.xr.isPresenting) for (const h of controls.hands) h.source?.gamepad?.hapticActuators?.[0]?.pulse?.(strength * 0.6, 160);
+    else quake = Math.max(quake, strength * 0.5);
   }
 
   function throwGrenade(camera) {

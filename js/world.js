@@ -1,7 +1,24 @@
 // Map layout and collision. No graphics here, so it can be tested on its own.
 export const BASES = { gorillas: { x: -5, z: -60, yaw: Math.PI }, baboons: { x: -5, z: 60, yaw: 0 } };
 export const boxes = [];
-export const BOUNDS = { x0: -190, x1: 31, z: 115 }; // {x,y,z,w,h,d,color,solid}   y = bottom
+export const BOUNDS = { x0: -411, x1: 31, z: 230 }; // twice as wide and twice as long as the old -190..31, ±115
+// boxes: {x,y,z,w,h,d,color,solid}   y = bottom
+export const props = []; // scenery that is not a box: {type,x,y,z,rot,s}
+export const campfires = [];
+
+// A grid, so collision and height checks only look at things that are close by
+const CELL = 8, COLS = 72, ROWS = 72, X0 = -480, Z0 = -288, NONE = [];
+const cellOf = (v, from, n) => Math.max(0, Math.min(n - 1, Math.floor((v - from) / CELL)));
+function addToGrid(grid, item, x0, x1, z0, z1) {
+  for (let i = cellOf(x0, X0, COLS); i <= cellOf(x1, X0, COLS); i++) for (let j = cellOf(z0, Z0, ROWS); j <= cellOf(z1, Z0, ROWS); j++) (grid[i * ROWS + j] ||= []).push(item);
+}
+const lookup = (grid, x, z) => grid[cellOf(x, X0, COLS) * ROWS + cellOf(z, Z0, ROWS)] || NONE;
+const boxGrid = [], segGrid = [], craterGrid = [];
+let indexed = 0;
+export function boxesNear(x, z) { // every box within 2 m of this spot (and a few more)
+  while (indexed < boxes.length) { const b = boxes[indexed++]; addToGrid(boxGrid, b, b.x - b.w / 2 - 2, b.x + b.w / 2 + 2, b.z - b.d / 2 - 2, b.z + b.d / 2 + 2); }
+  return lookup(boxGrid, x, z);
+}
 
 const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -10,19 +27,109 @@ function cut(dist, along) {
   const ramp = Math.abs(along - 20 * Math.round(along / 20)) < 2.5;
   return 1 - smooth(1.2, ramp ? 5 : 1.8, dist);
 }
+// ---- the expanded war zone: trench networks, dugouts, covered passages and craters ----
+export const segments = [];
+function line(points, depth = 1.6, width = 1.2, covered = false) {
+  let along = 0;
+  for (let i = 1; i < points.length; i++) {
+    const [ax, az] = points[i - 1], [bx, bz] = points[i], len = Math.hypot(bx - ax, bz - az);
+    const s = { ax, az, dx: (bx - ax) / len, dz: (bz - az) / len, len, along, depth, width, covered,
+      head: i === 1 && !covered, tail: i === points.length - 1 && !covered };
+    segments.push(s);
+    addToGrid(segGrid, s, Math.min(ax, bx) - 7, Math.max(ax, bx) + 7, Math.min(az, bz) - 7, Math.max(az, bz) + 7);
+    along += len;
+  }
+}
+// links out from the old trenches
+line([[-22, 30], [-44, 34], [-58, 28], [-70, 30]]);
+line([[-22, -30], [-42, -37], [-56, -30], [-70, -30]]);
+line([[-70, 91], [-78, 112], [-66, 128], [-84, 146], [-80, 166]]);
+line([[-70, -91], [-60, -114], [-76, -130], [-62, -150], [-68, -170]]);
+// north network
+line([[-14, 166], [-30, 160], [-48, 170], [-66, 160], [-80, 166], [-98, 158], [-116, 170], [-136, 162], [-154, 172], [-176, 166], [-200, 176]]);
+line([[-40, 204], [-62, 196], [-78, 210], [-100, 200], [-124, 212], [-150, 202], [-170, 214]]);
+for (const pts of [[[-48, 170], [-52, 184], [-62, 196]], [[-98, 158], [-96, 180], [-100, 200]], [[-154, 172], [-146, 188], [-150, 202]]]) line(pts);
+// south network
+line([[-6, -148], [-26, -156], [-46, -148], [-68, -170], [-90, -160], [-112, -174], [-134, -164], [-160, -178], [-186, -168], [-214, -180]]);
+line([[-30, -200], [-54, -208], [-84, -194], [-106, -212], [-140, -200], [-166, -214]]);
+for (const pts of [[[-46, -148], [-40, -176], [-54, -208]], [[-112, -174], [-104, -190], [-106, -212]], [[-160, -178], [-150, -190], [-140, -200]]]) line(pts);
+// western front: two long lines joined by crawl trenches, linked to the old outer trench
+line([[-150, 0], [-172, 4], [-196, -6], [-224, 0]]);
+line([[-224, -150], [-232, -112], [-220, -76], [-234, -40], [-224, 0], [-236, 38], [-222, 74], [-232, 112], [-218, 150]]);
+line([[-316, -170], [-304, -132], [-318, -94], [-306, -56], [-320, -18], [-308, 22], [-322, 62], [-306, 100], [-318, 140], [-304, 176]]);
+for (const [a, m, b] of [[-112, -104, -94], [-40, -48, -56], [38, 30, 22], [112, 106, 100]]) line([[a === 38 ? -236 : a === -40 ? -234 : a === -112 ? -232 : -232, a], [-270, m], [a === -40 ? -313 : a === 38 ? -312 : a === -112 ? -313 : -310, b]]);
+line([[-200, 176], [-218, 150]]); line([[-214, -180], [-224, -150]]);
+// dugouts (wide pits with a roof) and covered passages: [x, z, along x?]
+export const dugouts = [[-132, 188, 1], [-72, -190, 1], [-256, -18, 0], [-270, 66, 1], [-342, -60, 0], [-196, 120, 0]];
+export const passages = [[-260, -162, 1], [-262, 158, 1], [-348, 20, 0], [-120, -140, 1], [-122, 140, 1]];
+for (const [x, z, ax] of dugouts) line(ax ? [[x - 4, z], [x + 4, z]] : [[x, z - 4], [x, z + 4]], 2, 2.6, true);
+for (const [x, z, ax] of passages) line(ax ? [[x - 14, z], [x + 14, z]] : [[x, z - 14], [x, z + 14]], 2, 1.4, true);
+// their entrances
+line([[-136, 162], [-140, 180], [-136, 188]]); line([[-68, -170], [-76, -182], [-76, -190]]);
+line([[-234, -40], [-250, -30], [-256, -22]]); line([[-270, 30], [-280, 50], [-274, 66]]);
+line([[-320, -18], [-340, -36], [-342, -56]]); line([[-218, 150], [-196, 140], [-196, 124]]);
+line([[-232, -112], [-250, -140], [-246, -162]]); line([[-274, -162], [-296, -158], [-304, -132]]);
+line([[-232, 112], [-244, 140], [-248, 158]]); line([[-276, 158], [-296, 150], [-306, 100]]);
+line([[-320, -18], [-340, 0], [-348, 6]]); line([[-348, 34], [-340, 52], [-322, 62]]);
+line([[-112, -174], [-106, -150], [-106, -140]]); line([[-134, -140], [-142, -156], [-134, -164]]);
+line([[-116, 170], [-108, 150], [-108, 140]]); line([[-136, 140], [-146, 152], [-136, 162]]);
+
+// flat ground around roofed places so the roofs sit properly
+const flats = [...dugouts.map(([x, z]) => [x, z, 12]), ...passages.map(([x, z]) => [x, z, 22])];
+
+// craters: [x, z, radius, depth]. Scattered with a fixed seed so every player sees the same map
+export function seeded(seed) { return () => (seed = (seed * 16807) % 2147483647) / 2147483647; }
+export const craters = [];
+{
+  const r = seeded(91);
+  for (let i = 0; i < 230; i++) {
+    const x = -400 + r() * 420, z = (r() - 0.5) * 450, size = 2.5 + r() * r() * 6;
+    if (x > -52 && Math.abs(z) < 92) continue; // the original battlefield stays as it was
+    const c = [x, z, size, Math.min(1.3, size * 0.22)];
+    craters.push(c);
+    addToGrid(craterGrid, c, x - size * 1.5, x + size * 1.5, z - size * 1.5, z + size * 1.5);
+  }
+}
+const HILLS = [[-35, -30, 9, 4], [-36, 12, 11, 5], [-33, 48, 8, 3],
+  [-178, -92, 26, 6], [-268, 104, 30, 8], [-372, -120, 38, 10], [-368, 96, 34, 9], [-276, -76, 22, 5], [-30, 122, 14, 4],
+  [-18, -118, 16, 4.5], [-190, 206, 24, 7], [-40, -224, 20, 5], [-380, 196, 40, 11], [-356, -208, 36, 9], [-150, 92, 16, 4], [-128, -96, 14, 3.5]];
+// how far below the ground a trench, dugout or passage is here
+function dug(x, z) {
+  let deep = 0;
+  for (const s of lookup(segGrid, x, z)) {
+    const px = x - s.ax, pz = z - s.az, t = Math.max(0, Math.min(s.len, px * s.dx + pz * s.dz));
+    const dist = Math.hypot(px - s.dx * t, pz - s.dz * t);
+    if (dist > s.width + 4) continue;
+    const a = s.along + t, ramp = !s.covered && (Math.abs(a - 18 * Math.round(a / 18)) < 2.5 || (s.head && t < 2) || (s.tail && s.len - t < 2));
+    deep = Math.max(deep, s.depth * (1 - smooth(s.width, ramp ? s.width + 3.8 : s.width + 0.6, dist)));
+  }
+  return deep;
+}
+
 export function terrain(x, z) {
   let trench = 0;
   if (Math.abs(z) < 48) for (const tx of [-22, -6]) trench = Math.max(trench, cut(Math.abs(x - tx), z) * (1 - smooth(44, 48, Math.abs(z))));
   if (x > -22 && x < -6) for (const tz of [-30, 0, 30]) trench = Math.max(trench, cut(Math.abs(z - tz), x + 14));
-  let h = -1.6 * trench;
-  for (const [hx, hz, r, top] of [[-35, -30, 9, 4], [-36, 12, 11, 5], [-33, 48, 8, 3]])
-    h += top * Math.exp(-((x - hx) ** 2 + (z - hz) ** 2) / (r * r / 2));
+  let h = 0;
+  for (const [hx, hz, r, top] of HILLS) {
+    const q = (x - hx) ** 2 + (z - hz) ** 2;
+    if (q < r * r * 5) h += top * Math.exp(-q / (r * r / 2));
+  }
   // the wider war zone: hills and more trenches outside the original battlefield
   const out = smooth(0, 12, Math.max(-42 - x, Math.abs(z) - 74, 0));
   if (out) {
     h += out * Math.max(0, 2.2 * Math.sin(x * 0.07) * Math.cos(z * 0.055) + 1.4 * Math.sin(x * 0.031 + z * 0.043));
-    if (x < -50 && Math.abs(z) < 95) for (const tx of [-70, -110, -150]) h -= 1.6 * cut(Math.abs(x - tx), z) * (1 - smooth(91, 95, Math.abs(z)));
+    if (x < -50 && Math.abs(z) < 95) for (const tx of [-70, -110, -150]) trench = Math.max(trench, cut(Math.abs(x - tx), z) * (1 - smooth(91, 95, Math.abs(z))));
   }
+  for (const [fx, fz, r] of flats) {
+    const q = (x - fx) ** 2 + (z - fz) ** 2;
+    if (q < r * r) h *= smooth(r * 0.65, r, Math.sqrt(q));
+  }
+  for (const [cx, cz, r, d] of lookup(craterGrid, x, z)) {
+    const q = Math.hypot(x - cx, z - cz) / r;
+    if (q < 1.5) h += q < 1 ? -d * (1 - q * q) + d * 0.3 * q * q : d * 0.3 * (1.5 - q) * 2;
+  }
+  h -= Math.max(1.6 * trench, dug(x, z));
   return h - 1.5 * smooth(26, 36, x); // beach slopes into the sea
 }
 
@@ -69,7 +176,7 @@ export const STATIONS = { gorillas: { x: -1, z: -55, front: -1 }, baboons: { x: 
 for (const s of Object.values(STATIONS)) boxes.push({ x: s.x, z: s.z, w: 3.4, h: 1, d: 0.8, color: WOOD, solid: true, y: terrain(s.x, s.z) });
 export const nearShop = (pos, team) => !!STATIONS[team] && Math.hypot(pos.x - STATIONS[team].x, pos.z - STATIONS[team].z) < 3.5;
 // Is a hand touching the ground or a solid object?
-export const touching = (x, y, z) => y <= terrain(x, z) + 0.12 || boxes.some(b => b.solid &&
+export const touching = (x, y, z) => y <= terrain(x, z) + 0.12 || boxesNear(x, z).some(b => b.solid &&
   Math.abs(x - b.x) < b.w / 2 + 0.12 && Math.abs(z - b.z) < b.d / 2 + 0.12 && y > b.y - 0.1 && y < b.y + b.h + 0.12);
 
 // Invisible colliders for the shop statues and posts
@@ -78,7 +185,7 @@ for (const s of Object.values(STATIONS)) for (const [dx, w, h] of [[-2.66, 0.65,
 
 // Move a body that has physically walked into a solid object back to its surface
 export function pushOut(pos, r = 0.25) {
-  for (const b of boxes) {
+  for (const b of boxesNear(pos.x, pos.z)) {
     if (!b.solid || pos.y >= b.y + b.h - 0.35 || pos.y + 1.5 <= b.y) continue;
     const dx = pos.x - b.x, dz = pos.z - b.z, ox = b.w / 2 + r - Math.abs(dx), oz = b.d / 2 + r - Math.abs(dz);
     if (ox <= 0 || oz <= 0) continue;
@@ -88,7 +195,7 @@ export function pushOut(pos, r = 0.25) {
 // Same for a hand: returns the nearest point outside any solid box
 export function handOutside(x, y, z, r = 0.06) {
   const p = { x, y, z };
-  for (const b of boxes) {
+  for (const b of boxesNear(x, z)) {
     if (!b.solid) continue;
     const dx = p.x - b.x, dz = p.z - b.z, ox = b.w / 2 + r - Math.abs(dx), oz = b.d / 2 + r - Math.abs(dz), top = b.y + b.h + r - p.y;
     if (ox <= 0 || oz <= 0 || top <= 0 || p.y < b.y) continue;
@@ -99,16 +206,85 @@ export function handOutside(x, y, z, r = 0.06) {
 
 // bunkers, sandbags and wrecks across the new ground
 for (let x = -60; x >= -180; x -= 20) for (let z = -90; z <= 90; z += 36) {
-  add(x, z, 4, 0.9, 1, SAND); add(x + 7, z + 14, 0.5, 2.2, 5, CONCRETE);
-  if ((x + z) % 40) add(x - 5, z - 9, 2.6, 1.2, 4.4, METAL);
+  const clear = (bx, bz, w, d) => [-w / 2, 0, w / 2].every((i) => [-d / 2, 0, d / 2].every((j) => dug(bx + i, bz + j) < 0.2));
+  if (clear(x, z, 4, 1)) add(x, z, 4, 0.9, 1, SAND);
+  if (clear(x + 7, z + 14, 0.5, 5)) add(x + 7, z + 14, 0.5, 2.2, 5, CONCRETE);
+  if ((x + z) % 40 && clear(x - 5, z - 9, 2.6, 4.4)) add(x - 5, z - 9, 2.6, 1.2, 4.4, METAL);
 }
 for (const s of Object.values(STATIONS)) add(s.x + 5, s.z, 2.4, 2.6, 0.3, 0x6e4a2a); // leaderboard
+
+// ---- scenery across the new ground: ruins, camps, dead woods, wire and rubble ----
+const STONE = 0x6f6a60, BRICK = 0x6b4438, TIMBER = 0x3b2c1e, EARTH = 0x453827, ASH = 0x2b2a28;
+{
+  const r = seeded(4021);
+  const clear = (x, z, w, d) => x > BOUNDS.x0 + 4 && x < 20 && Math.abs(z) < BOUNDS.z - 4 && !(x > -50 && Math.abs(z) < 88) &&
+    [-w / 2 - 1, 0, w / 2 + 1].every((i) => [-d / 2 - 1, 0, d / 2 + 1].every((j) => dug(x + i, z + j) < 0.2)) &&
+    !boxes.some((b) => Math.abs(x - b.x) < (w + b.w) / 2 + 0.5 && Math.abs(z - b.z) < (d + b.d) / 2 + 0.5);
+  const put = (type, x, z, rot = 0, size = 1) => props.push({ type, x, z, y: terrain(x, z), rot, s: size });
+  // roofs over dugouts and passages: walk on top, pass underneath
+  for (const [list, long, wide] of [[dugouts, 7, 6.4], [passages, 24, 4.4]]) for (const [x, z, ax] of list) {
+    const w = ax ? long : wide, d = ax ? wide : long;
+    boxes.push({ x, z, w, h: 0.2, d, color: EARTH, solid: true, y: 0.02, glow: true });
+    for (const a of [-long / 2 - 0.1, -long / 6, long / 6, long / 2 + 0.1]) // timber beams showing at the edges
+      boxes.push({ x: x + (ax ? a : 0), z: z + (ax ? 0 : a), w: ax ? 0.3 : wide + 0.5, h: 0.22, d: ax ? wide + 0.5 : 0.3, color: TIMBER, solid: false, y: 0.03 });
+  }
+  // ruined buildings, in small villages
+  for (const [vx, vz, n] of [[-110, 120, 5], [-180, -132, 6], [-272, 10, 6], [-356, -96, 5], [-358, 130, 6], [-262, -204, 4], [-270, 204, 4], [-92, -108, 4], [-188, 62, 4], [-20, 150, 3], [-24, -136, 3]]) {
+    for (let k = 0, made = 0; k < 40 && made < n; k++) {
+      const x = vx + (r() - 0.5) * 50, z = vz + (r() - 0.5) * 50, w = 6 + 2 * Math.floor(r() * 3), d = 6 + 2 * Math.floor(r() * 2);
+      if (!clear(x, z, w, d)) continue;
+      made++;
+      const color = r() < 0.5 ? STONE : BRICK, base = terrain(x, z) - 0.25;
+      const wall = (px, pz, ww, wd) => {
+        if (r() < 0.22) return; // knocked through: a doorway or a shell hole
+        const tall = r() < 0.2 ? 3.4 : 0.5 + r() * r() * 3;
+        boxes.push({ x: px, z: pz, w: ww, h: tall + 0.25, d: wd, color, solid: true, y: base });
+      };
+      for (let a = -w / 2 + 1; a < w / 2; a += 2) { wall(x + a, z - d / 2, 2, 0.45); wall(x + a, z + d / 2, 2, 0.45); }
+      for (let a = -d / 2 + 1; a < d / 2; a += 2) { wall(x - w / 2, z + a, 0.45, 2); wall(x + w / 2, z + a, 0.45, 2); }
+      if (r() < 0.5) boxes.push({ x: x - w / 2 + 0.7, z: z - d / 2 + 0.7, w: 0.9, h: 5.2, d: 0.9, color: BRICK, solid: true, y: base }); // chimney still standing
+      for (let i = 0; i < 6; i++) add(x + (r() - 0.5) * (w - 2), z + (r() - 0.5) * (d - 2), 0.4 + r(), 0.2 + r() * 0.35, 0.4 + r(), r() < 0.5 ? color : ASH);
+      for (let i = 0; i < 3; i++) add(x + (r() - 0.5) * (w - 2), z + (r() - 0.5) * (d - 2), r() < 0.5 ? 3 : 0.22, 0.18, r() < 0.5 ? 0.22 : 3, TIMBER, false, 0.2 + r());
+    }
+  }
+  // abandoned camps
+  for (const [cx, cz, lit] of [[-96, 188, 1], [-170, 150, 0], [-150, -206, 1], [-204, -50, 1], [-288, -130, 0], [-292, 96, 1], [-380, 8, 1], [-340, 204, 0], [-330, -200, 1], [-128, 46, 0], [-136, -52, 1], [-2, 196, 1], [-4, -184, 0], [-388, -172, 0]]) {
+    let x = cx, z = cz;
+    for (let k = 0; k < 30 && !clear(x, z, 12, 12); k++) { x = cx + (r() - 0.5) * 30; z = cz + (r() - 0.5) * 30; }
+    if (!clear(x, z, 2, 2)) continue;
+    put('campfire', x, z);
+    if (lit) campfires.push({ x, y: terrain(x, z), z });
+    for (let i = 0; i < 7; i++) {
+      const a = i * 0.9 + r() * 0.4, d = 4 + r() * 3, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
+      if (!clear(px, pz, 2.4, 2.4)) continue;
+      if (i < 3) { put(r() < 0.3 ? 'fallenTent' : 'tent', px, pz, -a); add(px, pz, 2.2, 1.2, 2.2, null); }
+      else if (i < 6) { put('crate', px, pz, r(), 0.8 + r() * 0.4); add(px, pz, 1, 1, 1, null); }
+      else { put('barrel', px, pz); add(px, pz, 0.7, 1, 0.7, null); }
+    }
+  }
+  // dead woods and lone trunks
+  for (const [wx, wz, n] of [[-150, 130, 40], [-250, -110, 55], [-330, 40, 60], [-390, -60, 35], [-240, 190, 35], [-120, -212, 30], [-390, 150, 30], [-44, 112, 14], [-56, -108, 14], [-200, 30, 20], [-150, -130, 20]])
+    for (let i = 0; i < n; i++) {
+      const x = wx + (r() - 0.5) * 56, z = wz + (r() - 0.5) * 56;
+      if (!clear(x, z, 1.4, 1.4)) continue;
+      put(r() < 0.8 ? 'tree' : 'stump', x, z, r() * 6.3, 0.7 + r() * 0.7);
+      add(x, z, 0.5, 2.5, 0.5, null);
+    }
+  // broken wire, rubble, burnt wrecks
+  for (let i = 0; i < 520; i++) {
+    const x = BOUNDS.x0 + r() * (BOUNDS.x1 - BOUNDS.x0 - 12), z = (r() - 0.5) * 2 * BOUNDS.z, kind = r();
+    if (!clear(x, z, 3, 3)) continue;
+    if (kind < 0.35) { put('wire', x, z, r() * 3.14); }
+    else if (kind < 0.9) for (let k = 0; k < 3; k++) add(x + r() * 2, z + r() * 2, 0.3 + r() * 1.2, 0.15 + r() * 0.5, 0.3 + r() * 1.2, r() < 0.5 ? STONE : ASH);
+    else { add(x, z, 2.4, 1.1, 4, ASH); add(x, z + 0.4, 1.5, 0.7, 1.7, ASH, true, 1.1); add(x + 0.3, z + 2, 0.2, 0.2, 2.4, ASH, false, 1.3); }
+  }
+}
 
 const R = 0.35;
 // Highest surface you can stand on at (x,z) when your feet are at height y
 export function floorAt(x, z, y) {
   let floor = terrain(x, z);
-  for (const b of boxes) {
+  for (const b of boxesNear(x, z)) {
     const top = b.y + b.h;
     if (b.solid && top <= y + 0.35 && top > floor && Math.abs(x - b.x) < b.w / 2 + R && Math.abs(z - b.z) < b.d / 2 + R) floor = top;
   }
@@ -118,7 +294,7 @@ function blocked(x, z, y, dx, dz) {
   if (x < BOUNDS.x0 || x > BOUNDS.x1 || Math.abs(z) > BOUNDS.z) return true;
   const len = Math.hypot(dx, dz) || 1;
   if (terrain(x + dx / len * 0.4, z + dz / len * 0.4) - y > 0.5) return true; // too steep
-  return boxes.some(b => b.solid && Math.abs(x - b.x) < b.w / 2 + R && Math.abs(z - b.z) < b.d / 2 + R &&
+  return boxesNear(x, z).some(b => b.solid && Math.abs(x - b.x) < b.w / 2 + R && Math.abs(z - b.z) < b.d / 2 + R &&
     y < b.y + b.h - 0.35 && y + 1.5 > b.y &&
     // if you are already inside it, moving outwards is allowed, so you can't get stuck
     !(Math.abs(x - dx - b.x) < b.w / 2 + R && Math.abs(z - dz - b.z) < b.d / 2 + R &&

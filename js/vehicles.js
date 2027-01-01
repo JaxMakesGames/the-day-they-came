@@ -1,5 +1,5 @@
 // Tanks and jets: driving, weapons, bombs, damage and bot crews. No graphics.
-import { BASES, BOUNDS, boxes, terrain, floorAt } from './world.js';
+import { BASES, BOUNDS, boxesNear, terrain, floorAt } from './world.js';
 export const STATS = { tank: { hp: 900, ammo: 5 }, plane: { hp: 500, ammo: 3 } };
 export const BLAST = 9;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -85,7 +85,7 @@ function move(m, v, dt) {
     v.yaw = turnTo(v.yaw, i.yaw, 1.1 * dt);
     v.speed += clamp(i.throttle * 8 - v.speed, -10 * dt, 6 * dt);
     const x = clamp(v.x + Math.sin(v.yaw) * v.speed * dt, BOUNDS.x0 + 3, BOUNDS.x1 - 3), z = clamp(v.z + Math.cos(v.yaw) * v.speed * dt, -BOUNDS.z + 3, BOUNDS.z - 3);
-    const hits = (o) => boxes.some((b) => b.solid && b.h > 1.3 && Math.abs(o.x - b.x) < b.w / 2 + 1.8 && Math.abs(o.z - b.z) < b.d / 2 + 1.8) ||
+    const hits = (o) => boxesNear(o.x, o.z).some((b) => b.solid && b.h > 1.3 && Math.abs(o.x - b.x) < b.w / 2 + 1.8 && Math.abs(o.z - b.z) < b.d / 2 + 1.8) ||
       m.vehicles.some((w) => w !== v && w.type === 'tank' && dist(o, w) < 4.5 && dist(o, w) < dist(v, w));
     if (!hits({ x, z })) { v.x = x; v.z = z; } else v.speed = 0;
     v.y = ground(v);

@@ -12,7 +12,7 @@ export function view({ screen, team, settings: s, inVR }) {
   if (screen === 'help') return { title: 'HOW TO PLAY', lines: ['Left stick walk, right stick turn, A jump', 'Push and lift your hands to swing along',
     'Grip: climb    Right trigger: fire or throw', 'Left trigger: reload    X: change weapon', 'B or Y: menu    Grip: take flag    Left stick click: scope',
     'Screen: WASD, click fire, right-click zoom', 'R reload, Q change, V scope, F flag', 'VR Molotov: hold trigger, swing, let go'], buttons: [['home', 'BACK']] };
-  return { title: 'THE DAY THEY CAME', lines: ['WAR MACHINE    Team: ' + teamName(team)], buttons: [
+  return { title: 'THE DAY THEY CAME', lines: ['WORLD EXPANSION    Team: ' + teamName(team)], buttons: [
     ['play', 'PLAY', '#b8892f'], ['teams', 'CHOOSE TEAM'], ['settings', 'SETTINGS'], ['help', 'HOW TO PLAY'], ...(inVR ? [] : [['vr', 'ENTER VR', '#2a6f97']]), ['exit', 'EXIT']] };
 }
 
