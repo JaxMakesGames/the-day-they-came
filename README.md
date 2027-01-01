@@ -1,4 +1,4 @@
-# The Day They Came: VERSION WAR MACHINE (to play on Quest, see PLAY-ON-QUEST.md
+# The Day They Came: WORLD EXPANSION & ATMOSPHERE (to play on Quest, see PLAY-ON-QUEST.md
 
 ## Controls
 Desktop: WASD move, mouse look (or arrow keys), Shift run, Space jump, Esc menu.
