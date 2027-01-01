@@ -107,6 +107,12 @@ export function ambience() { // started once
   const whistle = loop('bandpass', 860, 22, 0.05);
   wobble(whistle.g.gain, 0.071, 0.05); wobble(whistle.f.frequency, 0.043, 160); wobble(whistle.f.frequency, 0.31, 24);
 }
+let rain;
+export function rainSound(amount) {
+  if (!ctx) return;
+  if (!rain) { if (amount <= 0.02) return; rain = loop('highpass', 1700, 0.5, 0); }
+  rain.g.gain.setTargetAtTime(amount * 0.11, ctx.currentTime, 0.6);
+}
 // ---- now and then something happens out there ----
 let nextEvent = 9, nextCrackle = 0, thunderIn = -1;
 const EVENTS = ['rumble', 'howl', 'creak', 'volley', 'rumble', 'horn', 'volley'];

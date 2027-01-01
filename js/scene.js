@@ -71,6 +71,7 @@ export function createScene() {
   scene.add(shade);
   const sky = scene.children.find(c => c.isHemisphereLight);
   let flash = 8, lit = false;
+  const light = { hemi: 1.45, sun: 0.9, fog: 1, storm: 0, dome: null };
 
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(200, 900), new THREE.MeshLambertMaterial({ color: 0x1f4554 }));
   sea.rotation.x = -Math.PI / 2;
@@ -129,7 +130,8 @@ export function createScene() {
   // returns true on the moment lightning strikes, so thunder can follow it
   function update(time, at, vr) {
     if (at) { // see further from the air
-      scene.fog.far = Math.min(320, 105 + Math.max(0, at.y - 4) * 8);
+      scene.fog.far = Math.min(320, 105 + Math.max(0, at.y - 4) * 8) * light.fog;
+      scene.fog.near = 10 * light.fog;
       eye.x = at.x; eye.z = at.z;
       dome.position.set(at.x, 0, at.z);
       const range = scene.fog.far + 35;
@@ -140,10 +142,12 @@ export function createScene() {
     far.visible = boom > 0; far.material.opacity = boom;
     const t = time / 1000;
     let struck = false;
-    if (t > flash + 0.35) { flash = t + 9 + Math.random() * 16; }
+    // thunderstorms bring lightning every few seconds; otherwise it is now and then, far off
+    if (t > flash + 0.35) { flash = t + (light.storm > 0.5 ? 3 + Math.random() * 5 : 24 + Math.random() * 30); }
     else if (t > flash && !lit) struck = true;
     lit = t > flash;
-    if (sky) sky.intensity = lit && (t - flash < 0.08 || t - flash > 0.16) ? 3.8 : 1.45; // a double flicker
+    if (sky) sky.intensity = lit && (t - flash < 0.08 || t - flash > 0.16) ? light.hemi + 2.4 : light.hemi; // a double flicker
+    sun.intensity = light.sun;
     let n = 0;
     for (const [x, z] of columns) for (let i = 0; i < 5; i++) {
       const rise = (t + i * 4) % 20;
@@ -154,5 +158,9 @@ export function createScene() {
     puffs.instanceMatrix.needsUpdate = true;
     return struck;
   }
-  return { scene, update, explosion };
+  const setLight = (next) => {
+    Object.assign(light, next);
+    if (next.dome) dome.material.color.copy(next.dome);
+  };
+  return { scene, update, explosion, setLight };
 }

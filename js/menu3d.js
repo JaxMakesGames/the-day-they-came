@@ -32,7 +32,7 @@ export function createMenu(scene) {
   const group = new THREE.Group();
   scene.add(group);
   const ray = new THREE.Raycaster();
-  let buttons = [];
+  let buttons = [], shown = '';
 
   function add(mesh, x, y, z, parent = group) { mesh.position.set(x, y, z); parent.add(mesh); return mesh; }
   function button(id, text, color, x, y, width) {
@@ -70,24 +70,35 @@ export function createMenu(scene) {
     buttons = [];
     if (state.screen === 'shop') return drawShop(state);
     if (state.screen === 'open') return button('open', 'OPEN SHOP', '#b8892f', 0, 0, 1.1);
-    const { title, lines = [], buttons: list } = view(state);
-    let y = 0.75;
-    add(label([title], 1.5, 0.22, 80, 'rgba(12,20,26,0.9)', 11), 0, y, 0);
+    const { title, lines = [], buttons: list, columns = 1, width = 1.5 } = view(state);
+    if (state.screen !== shown) { focus = -1; shown = state.screen; }
+    let y = state.screen === 'results' || state.screen === 'lobby' || state.screen === 'servers' ? 0.95 : 0.8;
+    add(label([title], width, 0.22, 80, 'rgba(12,20,26,0.92)', 11), 0, y, 0);
     y -= 0.15;
     if (lines.length) {
       const h = lines.length * 0.09 + 0.04;
-      add(label(lines, 1.5, h, 38, 'rgba(12,20,26,0.8)', 11), 0, y - h / 2, 0);
+      add(label(lines, width, h, 38, 'rgba(12,20,26,0.85)', 11), 0, y - h / 2, 0);
       y -= h + 0.03;
     }
-    for (const [id, text, color = '#37505e'] of list) {
-      button(id, text, color, 0, y - 0.1, 1.1);
-      if (state.screen === 'teams' && TEAMS.includes(id)) { // that team's flag beside its button
-        const flag = flagModel(id);
-        flag.scale.setScalar(0.2); flag.traverse((m) => { if (m.isMesh) { m.material.transparent = true; m.material.depthTest = false; m.renderOrder = 15; } });
-        flag.children[0].visible = flag.children[1].visible = false; // just the cloth: the poles would overlap
-        add(flag, -0.82, y - 0.54, 0.05);
+    if (list.some(([, , , at]) => at?.row !== undefined)) { // a grid: the keyboard and the lobby
+      const keys = list[0][3].width < 0.5;
+      for (const [id, text, color = '#37505e', at] of list) {
+        const x = keys ? (at.col - 4.5) * 0.19 + (at.width > 0.2 ? 0.08 : 0) : (at.col - 0.5) * 1.06;
+        button(id, text, color, x, y - 0.1 - at.row * 0.22, at.width);
       }
-      y -= 0.23;
+    } else {
+      const top = y;
+      list.forEach(([id, text, color = '#37505e', at], i) => {
+        const x = columns === 2 ? (i % 2 - 0.5) * 1.12 : 0;
+        const row = columns === 2 ? Math.floor(i / 2) : i;
+        button(id, text, color, x, top - 0.1 - row * 0.22, at?.width || 1.1);
+        if (state.screen === 'teams' && TEAMS.includes(id)) { // that team's flag beside its button
+          const flag = flagModel(id);
+          flag.scale.setScalar(0.2); flag.traverse((m) => { if (m.isMesh) { m.material.transparent = true; m.material.depthTest = false; m.renderOrder = 15; } });
+          flag.children[0].visible = flag.children[1].visible = false; // just the cloth: the poles would overlap
+          add(flag, -0.82, top - 0.1 - row * 0.22 - 0.44, 0.05);
+        }
+      });
     }
   }
   // Put the menu in front of the player's head, facing them. The wide shop sits a little further and higher.
@@ -112,13 +123,17 @@ export function createMenu(scene) {
     if (button) button.distance = found.distance;
     return button;
   }
+  // keyboard: arrows or Tab move between buttons, Enter presses the highlighted one
+  let focus = -1;
+  function step(by) { if (buttons.length) focus = (focus + by + buttons.length * 2) % buttons.length; }
+  const focused = () => (group.visible ? buttons[focus] || null : null);
   function highlight(active) {
     for (const b of buttons) {
-      const on = active.includes(b);
+      const on = active.includes(b) || b === focused();
       b.button.position.z = on ? 0.07 : 0; // pops towards you
       b.button.scale.setScalar(on ? 1.06 : 1);
       b.block.material.color.set(on ? '#d9a93f' : b.color);
     }
   }
-  return { group, ray, draw, place, hit, highlight };
+  return { group, ray, draw, place, hit, highlight, step, focused };
 }

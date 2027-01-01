@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { STATIONS, terrain } from './world.js';
+import { STATIONS, BOARDS, terrain } from './world.js';
+import { createOgBoard } from './ogBoard.js';
 import { TEAM, local } from './teams.js';
 import { label } from './menu3d.js';
 
@@ -34,11 +35,10 @@ export function addStations(scene) {
     const sign = label([TEAM[team].one + ' WEAPON SHOP'], 3.8, 0.7, 120, TEAM[team].css, 0, false);
     sign.position.set(0, 3.65, 0.72);
     g.add(sign);
-    // recognition board for the original playtesters
-    const toward = -5;
-    box(2.6, 2.4, 0.16, toward, 1.6, -0.06, 0x3d4a2a);
-    const board = label(["OG'S LEADERBOARD", "2/5 OG's", '1.  Lendogg', '2.  capybara.72', '3.  ________', '4.  ________', '5.  ________'], 2.4, 2.2, 95, '#1d2616', 0, false);
-    board.position.set(toward, 1.6, 0.05); g.add(board);
+    const board = createOgBoard(), b = BOARDS[team];
+    board.position.set(b.x, terrain(b.x, b.z), b.z);
+    board.rotation.y = b.turn;
+    scene.add(board);
     // vehicle instructions, beside the tanks and beside the jets
     for (const [side, lines] of [[10, ['TANKS', 'Look at the wheel and click to drive', 'PC: W S drive, A D turn', 'SPACE fire Molotov, E get out', 'VR: right stick drive, look to steer', 'Right trigger fire, A get out']],
       [-10, ['JETS', 'Look at the wheel and click to fly', 'PC: W faster, S slower, look UP to take off', 'SPACE drop bomb, E get out (landed)', 'VR: right stick speed, look to steer', 'Right trigger bomb, A get out (landed)']]]) {

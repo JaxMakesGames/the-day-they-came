@@ -192,12 +192,27 @@ export function createArmy(scene) {
     const m = new THREE.InstancedMesh(tagShape, new THREE.MeshBasicMaterial({ map: plate(TEAM[team].name, team), transparent: true, depthWrite: false }), PER_TEAM);
     m.frustumCulled = false; m.count = 0; scene.add(m); return [team, m];
   }));
+  const people = new Map(); // a name plate for each other player in an online match
+  function nameTags(match, eye, yaw) {
+    const seen = new Set();
+    for (const u of match.units) {
+      if (!u.human || u.isPlayer || u.dead || !u.name) continue;
+      const key = u.team + ' ' + u.name, d = Math.hypot(u.x - eye.x, u.z - eye.z);
+      let m = people.get(key);
+      if (!m) { m = new THREE.Mesh(tagShape, new THREE.MeshBasicMaterial({ map: plate(u.name, u.team), transparent: true, depthWrite: false })); scene.add(m); people.set(key, m); }
+      seen.add(key);
+      m.visible = d < 120 && d > 2;
+      m.position.set(u.x, u.y + (u.vehicle ? 4.4 : 2.48), u.z); m.rotation.set(0, yaw, 0); m.scale.setScalar(Math.max(0.7, Math.min(4, d / 14)));
+    }
+    for (const [key, m] of people) if (!seen.has(key)) { scene.remove(m); m.material.map.dispose(); m.material.dispose(); people.delete(key); }
+  }
   function tags(match, eye, yaw) {
+    nameTags(match, eye, yaw);
     for (const team of TEAMS) {
       let n = 0;
       for (const u of match.units) {
         const d = Math.hypot(u.x - eye.x, u.z - eye.z);
-        if (u.team !== team || u.isPlayer || u.dead || u.vehicle || d > 55 || d < 3) continue;
+        if (u.team !== team || u.isPlayer || u.dead || u.vehicle || (u.human && u.name) || d > 55 || d < 3) continue;
         tag.position.set(u.x, u.y + (team === 'sprigs' ? 2.28 : 2.2), u.z); tag.rotation.set(0, yaw, 0);
         tag.scale.setScalar(Math.max(0.5, Math.min(2.2, d / 16))); tag.updateMatrix();
         names[team].setMatrixAt(n++, tag.matrix);
@@ -225,7 +240,9 @@ export function createArmy(scene) {
     placeFlags(match);
     fire(match.fires);
     for (const k of kinds) {
-      match.units.filter((u) => u.team === k.team).forEach((u, i) => {
+      const team = match.units.filter((u) => u.team === k.team).slice(0, PER_TEAM);
+      for (const m of [k.body, ...k.arms, ...k.legs]) m.count = team.length; // online, teams are not always full
+      team.forEach((u, i) => {
         // each kind moves in its own way: sprigs hop with flapping ears and feet, apes lean in and sway as they lope
         const moving = !u.sees, hop = k.s.anim === 'hop', lope = k.s.anim === 'lope';
         body.position.set(u.x, u.y + (hop && moving ? Math.abs(Math.sin(time * 7 + u.id)) * 0.28 : 0), u.z);
@@ -258,12 +275,12 @@ export function createArmy(scene) {
         const grip = SPECIES[u.team].gun;
         part.position.set(grip?.[0] ?? 0.12, grip?.[1] ?? 1.14, grip?.[2] ?? 0.75); part.rotation.set(u.reload > 0 ? 0.7 : 0, 0, u.reload > 0 ? 0.5 : 0);
         body.updateMatrixWorld(true);
-        mesh.setMatrixAt(n++, part.matrixWorld);
+        if (n < 100) mesh.setMatrixAt(n++, part.matrixWorld);
       }
       mesh.count = n; mesh.instanceMatrix.needsUpdate = true;
     }
     for (const [kind, m] of thrown) {
-      const list = match.projectiles.filter((p) => p.kind === kind);
+      const list = match.projectiles.filter((p) => p.kind === kind && !(p.free && p.by?.isPlayer)); // yours has its own model
       list.slice(0, 16).forEach((p, i) => { part.position.set(p.x, p.y, p.z); part.rotation.set(0, 0, 0); part.updateMatrix(); m.setMatrixAt(i, part.matrix); });
       m.count = Math.min(16, list.length); m.instanceMatrix.needsUpdate = true;
     }

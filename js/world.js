@@ -2,11 +2,14 @@
 import { TEAMS, TEAM, local } from './teams.js';
 // one base near each edge of the map; yaw = the way you face when you spawn (towards the middle)
 export const BASES = Object.fromEntries(TEAMS.map((t) => [t, { x: TEAM[t].at[0], z: TEAM[t].at[1], yaw: Math.atan2(-TEAM[t].f[0], -TEAM[t].f[1]) }]));
-// the level ground kept clear for each base, as a rectangle
-const pads = TEAMS.map((t) => {
-  const p = local(t, -20, -38), q = local(t, 9, 34);
+// level ground kept clear: each base, the spot each statue stands on, and the airfield
+const rect = (t, a0, a1, b0, b1) => {
+  const p = local(t, a0, b0), q = local(t, a1, b1);
   return { x0: Math.min(p.x, q.x), x1: Math.max(p.x, q.x), z0: Math.min(p.z, q.z), z1: Math.max(p.z, q.z) };
-});
+};
+export const STATUE_AT = 16; // metres in front of each spawn
+export const AIRFIELD = { x0: -212, x1: -92, z0: 62, z1: 104 };
+const pads = [...TEAMS.map((t) => rect(t, -20, 9, -50, 50)), ...TEAMS.map((t) => rect(t, STATUE_AT - 5, STATUE_AT + 5, -6, 6)), AIRFIELD];
 const outside = (pad, x, z) => Math.hypot(Math.max(pad.x0 - x, 0, x - pad.x1), Math.max(pad.z0 - z, 0, z - pad.z1));
 export const inBase = (x, z, margin = 0) => pads.some((p) => outside(p, x, z) <= margin);
 export const boxes = [];
@@ -69,11 +72,16 @@ line([[-316, -170], [-304, -132], [-318, -94], [-306, -56], [-320, -18], [-308, 
 for (const [a, m, b] of [[-112, -104, -94], [-40, -48, -56], [38, 30, 22], [112, 106, 100]]) line([[a === 38 ? -236 : a === -40 ? -234 : a === -112 ? -232 : -232, a], [-270, m], [a === -40 ? -313 : a === 38 ? -312 : a === -112 ? -313 : -310, b]]);
 line([[-200, 176], [-218, 150]]); line([[-214, -180], [-224, -150]]);
 // dugouts (wide pits with a roof) and covered passages: [x, z, along x?]
-export const dugouts = [[-132, 188, 1], [-72, -190, 1], [-256, -18, 0], [-270, 66, 1], [-342, -60, 0], [-196, 120, 0]];
-export const passages = [[-260, -162, 1], [-262, 158, 1], [-348, 20, 0], [-120, -140, 1], [-122, 140, 1]];
+// the last six of each list are the underground bunkers and the secret tunnels between them
+export const bunkers = [[-184, -44, 0], [-184, -100, 0], [-44, -54, 0], [-44, -110, 0], [-244, 10, 1], [-300, 10, 1]];
+const tunnels = [[-184, -60, 0], [-184, -84, 0], [-44, -70, 0], [-44, -94, 0], [-260, 10, 1], [-284, 10, 1]];
+export const dugouts = [[-132, 188, 1], [-72, -190, 1], [-256, -18, 0], [-270, 66, 1], [-342, -60, 0], [-196, 120, 0], ...bunkers];
+export const passages = [[-260, -162, 1], [-262, 158, 1], [-348, 20, 0], [-120, -140, 1], [-122, 140, 1], ...tunnels];
 for (const [x, z, ax] of dugouts) line(ax ? [[x - 4, z], [x + 4, z]] : [[x, z - 4], [x, z + 4]], 2, 2.6, true);
 for (const [x, z, ax] of passages) line(ax ? [[x - 14, z], [x + 14, z]] : [[x, z - 14], [x, z + 14]], 2, 1.4, true);
 // their entrances
+for (const pts of [[[-200, -30], [-191, -37], [-184, -43]], [[-184, -101], [-192, -110], [-202, -114]], [[-58, -42], [-49, -48], [-44, -53]],
+  [[-44, -111], [-52, -121], [-62, -124]], [[-231, 20], [-237, 14], [-243, 10]], [[-301, 10], [-308, 3], [-313, -4]]]) line(pts);
 line([[-136, 162], [-140, 180], [-136, 188]]); line([[-68, -170], [-76, -182], [-76, -190]]);
 line([[-234, -40], [-250, -30], [-256, -22]]); line([[-270, 30], [-280, 50], [-274, 66]]);
 line([[-320, -18], [-340, -36], [-342, -56]]); line([[-218, 150], [-196, 140], [-196, 124]]);
@@ -271,19 +279,67 @@ const STONE = 0x6f6a60, BRICK = 0x6b4438, TIMBER = 0x3b2c1e, EARTH = 0x453827, A
   }
 }
 
+// ---- radio towers, ruined warehouses and the abandoned airfield ----
+export const towers = [[-60, 122], [-262, -120], [-384, 148]];
+{
+  const STEEL = 0x6a6f76, RED = 0x8a2a22, DARKSTEEL = 0x34383d, TARMAC = 0x2c2d30, PAINTLINE = 0xb9b7a8, HULL = 0x9a9c94, GLASS = 0x27404a;
+  const clearOut = (x, z, w, d) => { for (let i = boxes.length - 1; i >= 0; i--) { const b = boxes[i]; if (Math.abs(b.x - x) < (w + b.w) / 2 && Math.abs(b.z - z) < (d + b.d) / 2) boxes.splice(i, 1); }
+    for (let i = props.length - 1; i >= 0; i--) if (Math.abs(props[i].x - x) < w / 2 && Math.abs(props[i].z - z) < d / 2) props.splice(i, 1); };
+  for (const [x, z] of towers) {
+    clearOut(x, z, 8, 8);
+    for (const dx of [-1.6, 1.6]) for (const dz of [-1.6, 1.6]) add(x + dx, z + dz, 0.3, 26, 0.3, STEEL);
+    for (let y = 3; y < 26; y += 3.8) for (const side of [-1.6, 1.6]) { add(x, z + side, 3.5, 0.18, 0.18, y % 7 > 3 ? RED : STEEL, false, y); add(x + side, z, 0.18, 0.18, 3.5, y % 7 > 3 ? RED : STEEL, false, y); }
+    add(x, z, 0.25, 7, 0.25, DARKSTEEL, false, 26); add(x, z, 0.6, 0.6, 0.6, 0xff3020, false, 33);
+    add(x + 4.5, z, 3, 2.6, 4, CONCRETE); add(x + 4.5, z, 3.4, 0.25, 4.4, DARKSTEEL, true, 2.6); // radio hut
+  }
+  // abandoned warehouses: tall shells you can fight through
+  for (const [x, z] of [[-128, 34], [-92, -34], [-262, 62], [-258, -58], [-290, 112], [-346, 74], [-128, -34], [-290, -188]]) {
+    if (dug(x, z) > 0.1 || dug(x - 7, z - 6) > 0.1 || dug(x + 7, z + 6) > 0.1 || dug(x - 7, z + 6) > 0.1 || dug(x + 7, z - 6) > 0.1) continue;
+    clearOut(x, z, 16, 14);
+    for (const side of [-6, 6]) for (const a of [-5, 5]) add(x + a, z + side, 4, 5, 0.5, 0x5d6266);
+    for (const side of [-7, 7]) { add(x + side, z, 0.5, 5, 5, 0x5d6266); add(x + side, z - 5, 0.5, 2, 2, 0x5d6266); add(x + side, z + 5, 0.5, 3.4, 2, 0x5d6266); }
+    for (const a of [-4, 4]) add(x + a, z, 3.5, 0.25, 12.5, 0x4a3026, false, 5);
+    add(x - 3, z - 2, 1.4, 1.4, 1.4, WOOD); add(x - 1.4, z - 2.4, 1.2, 1.2, 1.2, WOOD); add(x + 3, z + 2.5, 2.4, 1, 1.4, METAL);
+  }
+  // the airfield: runway, two hangars, control tower and wrecked aircraft
+  add(-152, 72, 112, 0.04, 12, TARMAC, false);
+  for (let x = -204; x <= -100; x += 8) add(x, 72, 3.5, 0.06, 0.35, PAINTLINE, false);
+  for (const z of [66.4, 77.6]) add(-152, z, 112, 0.06, 0.25, PAINTLINE, false);
+  for (let x = -208; x <= -96; x += 14) for (const z of [65, 79]) add(x, z, 0.2, 0.35, 0.2, 0xffc040, false);
+  add(-150, 83, 80, 0.035, 10, 0x3a3a3a, false); // apron
+  for (const x of [-188, -160]) { // hangars, open towards the runway
+    add(x, 101, 20, 6, 0.6, 0x57605e);
+    for (const s of [-10, 10]) { add(x + s, 95, 0.6, 6, 12.6, 0x57605e); add(x + s, 88.6, 1, 6.4, 0.8, 0x8a4a2a); }
+    add(x, 95, 21, 0.35, 13, 0x474d4b, true, 6); add(x, 95, 15, 0.6, 9, 0x3e4442, false, 6.35);
+    add(x - 5, 97, 2, 1.2, 2, WOOD); add(x + 6, 98, 3, 0.9, 1.2, METAL);
+  }
+  add(-104, 95, 4.5, 11, 4.5, 0x8b8a80); add(-104, 95, 7, 0.4, 7, DARKSTEEL, true, 11);
+  add(-104, 95, 6, 2.2, 6, GLASS, false, 11.4); add(-104, 95, 7, 0.4, 7, DARKSTEEL, false, 13.6); add(-104, 95, 0.2, 3, 0.2, STEEL, false, 14);
+  // a wrecked airliner, broken in two
+  add(-128, 88, 14, 2.6, 3, HULL); add(-113, 86.5, 8, 2.4, 2.8, HULL); add(-135.5, 88, 1.5, 1.8, 2.2, DARKSTEEL);
+  for (let x = -133; x <= -123; x += 1.4) add(x, 86.4, 0.5, 0.5, 0.1, GLASS, false, 1.5);
+  add(-127, 82.5, 3, 0.3, 8, HULL, true, 0.9); add(-126, 93.5, 3, 0.3, 7, HULL, false, 0.2); add(-111, 86.5, 0.3, 3.4, 2, 0x8a4a2a, false, 2.4);
+  add(-127, 81, 1.4, 1.2, 2.4, DARKSTEEL);
+  for (const [x, z] of [[-200, 90], [-170, 63.5], [-118, 100]]) { add(x, z, 1.4, 1.2, 5, 0x4d5a45); add(x, z + 0.5, 7, 0.2, 1.4, 0x4d5a45, false, 1); add(x, z - 2.2, 0.15, 1.4, 1, 0x4d5a45, false, 1.2); }
+  for (const [x, z] of [[-206, 86], [-144, 99], [-97, 82], [-176, 84]]) { add(x, z, 2.6, 1.6, 5, 0x6b5a2a); add(x, z + 1.8, 2.4, 1, 1.4, DARKSTEEL, true, 1.6); } // fuel trucks
+}
+
 // ---- the four bases ----
-for (let i = boxes.length - 1; i >= 0; i--) if (inBase(boxes[i].x, boxes[i].z, 1)) boxes.splice(i, 1); // clear the ground first
-for (let i = props.length - 1; i >= 0; i--) if (inBase(props[i].x, props[i].z, 1)) props.splice(i, 1);
-for (let i = campfires.length - 1; i >= 0; i--) if (inBase(campfires[i].x, campfires[i].z, 1)) campfires.splice(i, 1);
+const basePads = pads.slice(0, TEAMS.length * 2), inPads = (x, z) => basePads.some((p) => outside(p, x, z) <= 1);
+for (let i = boxes.length - 1; i >= 0; i--) if (inPads(boxes[i].x, boxes[i].z)) boxes.splice(i, 1); // clear the ground first
+for (let i = props.length - 1; i >= 0; i--) if (inPads(props[i].x, props[i].z)) props.splice(i, 1);
+for (let i = campfires.length - 1; i >= 0; i--) if (inPads(campfires[i].x, campfires[i].z)) campfires.splice(i, 1);
 // a clear driveway from each tank park towards the middle (the old battlefield by the east base is left alone)
 const driveway = (x, z) => TEAMS.some((t) => {
   const { at: [ax, az], f: [fx, fz] } = TEAM[t], a = (x - ax) * fx + (z - az) * fz, b = (z - az) * fx - (x - ax) * fz;
-  return t !== 'apes' && a > 0 && a < 48 && b > 9 && b < 33;
+  return t !== 'apes' && a > 0 && a < 48 && ((b > 9 && b < 33) || (b > -36 && b < -10));
 });
 const inTheWay = new Set(boxes.filter((b) => b.h > 1.3 && driveway(b.x, b.z)));
 for (let i = boxes.length - 1; i >= 0; i--) if (inTheWay.has(boxes[i])) boxes.splice(i, 1);
 for (let i = props.length - 1; i >= 0; i--) if (['tree', 'stump', 'tent', 'fallenTent', 'crate', 'barrel'].includes(props[i].type) && driveway(props[i].x, props[i].z)) props.splice(i, 1);
 export const STATIONS = {};
+export const STATUES = {};
+export const BOARDS = {}; // the OG recognition board at each base
 for (const team of TEAMS) {
   const { color, f } = TEAM[team], along = f[0] !== 0;
   // a = towards the middle, b = right; wa/wb = size in those directions
@@ -326,14 +382,56 @@ for (const team of TEAMS) {
     for (const b of [-7.5, 7.5]) { put('totem', -11, b, face); box(-11, b, 1.1, 3.6, 1.1, null); }
   }
   fire(-6.5, 3.5);
+
+  // ---- barracks, command room, vehicle garage and the team statue ----
+  const style = { gorillas: { wall: 0x77786e, roof: 0x47523a, floor: 0x55564e, trim: 0x9a9b8c },
+    baboons: { wall: 0x8a4a33, roof: 0x5c2f22, floor: 0x6e4030, trim: 0xd9d2bd },
+    sprigs: { wall: 0x5a7f4a, roof: 0x3f6fc4, floor: 0x6e4a2a, trim: 0xf2c53d },
+    apes: { wall: 0x6e4a2a, roof: 0x9a7a3a, floor: 0x4d3a26, trim: 0xe08a1c } }[team];
+  const house = (b) => { // 10 m square, doorway facing the middle of the map
+    box(-8, b, 10, 0.06, 10, style.floor, false);
+    box(-13, b, 0.4, 3.4, 10, style.wall);
+    for (const s of [-5, 5]) { box(-8, b + s, 10, 1.3, 0.4, style.wall); box(-8, b + s, 10, 1, 0.4, style.wall, true, 2.4); for (const a of [-12, -8, -4]) box(a, b + s, 1.6, 1.1, 0.4, style.wall, true, 1.3); }
+    for (const s of [-3.4, 3.4]) box(-3, b + s, 0.4, 3.4, 3.2, style.wall);
+    box(-3, b, 0.4, 0.8, 3.6, style.wall, true, 2.6);
+    box(-8, b, 10.8, 0.3, 10.8, style.roof, true, 3.4); box(-2.75, b, 0.15, 0.4, 3.6, color, false, 2.6);
+    if (team === 'sprigs') { box(-8, b, 8, 0.8, 8, 0x3f8cff, false, 3.7); box(-8, b, 4, 0.7, 4, 0x3f8cff, false, 4.5); for (const a of [-2.5, 2]) box(-8 + a, b + a, 1, 0.15, 1, 0xe8f2ff, false, 4.5); }
+    else if (team === 'apes') { box(-8, b, 11.6, 0.25, 7, style.roof, false, 3.8); box(-8, b, 11.6, 0.25, 3, style.roof, false, 4.2); }
+    else if (team === 'baboons') for (const [a, c] of [[-12, -4], [-4, 4], [-12, 4]]) box(a, b + c, 1.2, 1.6, 1.2, style.wall, false, 3.7);
+    else for (const c of [-5, -2.5, 0, 2.5, 5]) box(-3, b + c, 0.8, 0.6, 1.2, style.trim, false, 3.7);
+  };
+  house(43); // barracks: two rows of bunks and lockers
+  for (const c of [-3.2, 3.2]) for (const a of [-11.4, -8, -4.8]) {
+    box(a, 43 + c, 2.4, 0.5, 1.4, TIMBER); box(a, 43 + c, 2.2, 0.15, 1.2, color, false, 0.5); box(a, 43 + c, 2.4, 0.12, 1.4, TIMBER, false, 1.7); box(a - 1.1, 43 + c, 0.12, 1.8, 0.12, TIMBER, false);
+  }
+  house(-43); // command room: map table, radios, screens
+  box(-8, -43, 3, 1, 2, TIMBER); box(-8, -43, 2.8, 0.08, 1.8, 0x7f9a6a, false, 1);
+  for (const [a, c] of [[-8.6, -0.4], [-7.5, 0.5], [-7.9, -0.6], [-8.4, 0.6]]) box(a, -43 + c, 0.18, 0.18, 0.18, color, false, 1.08);
+  for (const c of [-3, 0, 3]) { box(-12.4, -43 + c, 0.8, 1, 2, 0x34383d); box(-12.75, -43 + c, 0.08, 0.9, 1.6, 0x0f2a22, false, 1.4); box(-12.69, -43 + c, 0.04, 0.55, 1.2, 0x49d08a, false, 1.6); }
+  box(-10, -47, 0.15, 5, 0.15, 0x6a6f76, false, 3.7); box(-10, -47, 0.5, 0.25, 1.8, 0x6a6f76, false, 7.5);
+  // vehicle garage: a roof over the tank park, open front and back gaps wide enough to drive through
+  for (const b of [10.5, 17.5, 24.5, 31.5]) { box(-7.8, b, 0.4, 5, 0.4, style.trim); box(0.8, b, 0.3, 5, 0.3, style.trim, false); }
+  box(-3.5, 21, 9.4, 0.25, 22, style.roof, false, 5); box(1.1, 21, 0.15, 0.5, 22, color, false, 4.7);
+  box(-8.2, 34, 1.6, 1.2, 2, 0x4a5040); box(-8.2, 34.2, 0.8, 0.5, 0.8, 0xd9641e, false, 1.2);
+  // the statue's plinth and solid core (the figure itself is drawn by statues.js)
+  box(STATUE_AT, 0, 6.4, 1.6, 6.4, 0x4a4844); box(STATUE_AT, 0, 7.2, 0.5, 7.2, 0x36342f); box(STATUE_AT, 0, 6.6, 0.18, 6.6, color, false, 1.5);
+  box(STATUE_AT, 0, 3.4, 9, 3.4, null, true, 1.6);
+  const statue = local(team, STATUE_AT, 0);
+  STATUES[team] = { x: statue.x, z: statue.z, y: terrain(statue.x, statue.z), turn: face };
   // the weapon shop, just in front of the spawn point, facing it
   const p = local(team, 5, -5), turn = Math.atan2(-f[0], -f[1]);
   const s = STATIONS[team] = { x: p.x, z: p.z, turn };
-  // solid parts, placed in the shop's own directions: counter, statues, posts, leaderboard
-  for (const [dx, w, h, d, colour] of [[0, 3.4, 1, 0.8, WOOD], [-2.66, 0.65, 1.6, 0.6, null], [2.66, 0.65, 1.6, 0.6, null], [-1.9, 0.2, 3.2, 0.2, null], [1.9, 0.2, 3.2, 0.2, null], [-5, 2.4, 2.6, 0.3, WOOD]]) {
+  // solid parts, placed in the shop's own directions: counter, statues, posts
+  for (const [dx, w, h, d, colour] of [[0, 3.4, 1, 0.8, WOOD], [-2.66, 0.65, 1.6, 0.6, null], [2.66, 0.65, 1.6, 0.6, null], [-1.9, 0.2, 3.2, 0.2, null], [1.9, 0.2, 3.2, 0.2, null]]) {
     const x = s.x + dx * Math.cos(turn), z = s.z - dx * Math.sin(turn);
     boxes.push({ x, z, w: along ? d : w, h, d: along ? w : d, color: colour, solid: true, y: terrain(s.x, s.z) });
   }
+  // beside the shop, angled so it can be read from where you spawn
+  const at = local(team, 5, -10), look = local(team, -1, -3);
+  const angle = Math.atan2(look.x - at.x, look.z - at.z);
+  BOARDS[team] = { x: at.x, z: at.z, turn: angle };
+  for (let k = -2; k <= 2; k++) // unseen solid posts along its width
+    add(at.x + Math.cos(angle) * k * 0.65, at.z - Math.sin(angle) * k * 0.65, 0.55, 3.2, 0.55, null);
 }
 export const nearShop = (pos, team) => !!STATIONS[team] && Math.hypot(pos.x - STATIONS[team].x, pos.z - STATIONS[team].z) < 3.5;
 // Is a hand touching the ground or a solid object?

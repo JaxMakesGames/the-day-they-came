@@ -25,7 +25,7 @@ export function createFleet(m) {
 export function enter(m, u, v) {
   if (v.dead || v.falling || v.driver || u.dead || u.vehicle || v.team !== u.team || m.carrying(u)) return false;
   v.driver = u; v.claim = null; u.vehicle = v; u.claim = null;
-  if (u.isPlayer) (m.used ||= {})[v.type] = v;
+  if (u.human) (m.used ||= {})[`${u.id} ${v.type}`] = v;
   return true;
 }
 export function leave(v) {
@@ -59,7 +59,7 @@ export function fire(m, v, pitch = 0) {
     v.cool = 0.7;
     const d = clamp(20 + pitch * 50, 9, 45), x = clamp(v.x + Math.sin(v.aim ?? v.yaw) * d, BOUNDS.x0, BOUNDS.x1), z = clamp(v.z + Math.cos(v.aim ?? v.yaw) * d, -BOUNDS.z, BOUNDS.z);
     const from = { x: v.x + Math.sin(v.yaw) * 4, y: v.y + 1.8, z: v.z + Math.cos(v.yaw) * 4 };
-    m.projectiles.push({ kind: 'molotov', from, to: { x, y: terrain(x, z), z }, k: 0, ...from, by: v.driver });
+    m.projectiles.push({ kind: 'molotov', shell: true, from, to: { x, y: terrain(x, z), z }, k: 0, ...from, by: v.driver });
   } else {
     if (v.y - terrain(v.x, v.z) < 6) return false;
     v.cool = 1;
@@ -72,7 +72,8 @@ export function fire(m, v, pitch = 0) {
 }
 export function restock(m, inv, type, team, price) {
   const empty = (v) => v && v.team === team && v.type === type && !v.dead && v.ammo < STATS[type].ammo;
-  const v = empty(m.used?.[type]) ? m.used[type] : m.vehicles.find(empty);
+  const mine = Object.entries(m.used || {}).filter(([k]) => k.endsWith(type)).map(([, o]) => o).find(empty);
+  const v = mine || m.vehicles.find(empty);
   if (!v) return 'Already fully loaded.';
   if (inv.coins < price) return 'Not enough coins.';
   inv.coins -= price; v.ammo = STATS[type].ammo;
@@ -107,9 +108,12 @@ function move(m, v, dt) {
 function botDrive(m, v) {
   const u = v.driver;
   let t = v.prey;
-  if (!t || t.dead || t.vehicle || m.time > (v.look || 0)) {
+  if (!t || t.dead || t.out || t.vehicle || m.time > (v.look || 0)) {
     v.look = m.time + 3;
-    t = v.prey = m.units.filter((o) => o.team !== v.team && !o.dead && !o.vehicle).sort((a, b) => dist(a, v) - dist(b, v))[u.id % 6];
+    // in Last Tower Standing every other crew goes for the nearest enemy statue
+    const statue = m.mode === 'TOWER' && u.id % 2 === 0 && Object.values(m.statues).filter((s) => !s.out && s.team !== v.team).sort((a, b) => dist(a, v) - dist(b, v))[0];
+    if (statue) v.look = m.time + 12;
+    t = v.prey = statue || m.units.filter((o) => o.team !== v.team && !o.dead && !o.vehicle).sort((a, b) => dist(a, v) - dist(b, v))[u.id % 6];
   }
   if (!t) return;
   const clear = !m.units.some((o) => o.team === v.team && !o.dead && !o.vehicle && dist(o, t) < BLAST + 1);
@@ -124,7 +128,7 @@ function botDrive(m, v) {
     v.input = { throttle: v.speed < 26 ? 1 : 0, yaw: Math.atan2(goal.x - v.x, goal.z - v.z), pitch: clamp((28 - high) / 25, -0.4, 0.5) };
     if (v.ammo && high > 15 && m.time > (v.next || 0)) { // release when enemies are under the sight
       const at = predict(v), under = (o, r) => !o.dead && !o.vehicle && dist(o, at) < r;
-      if (m.units.some((o) => o.team !== v.team && under(o, BLAST)) && !m.units.some((o) => o.team === v.team && under(o, BLAST + 1)) && fire(m, v)) v.next = m.time + 5;
+      if ((m.units.some((o) => o.team !== v.team && under(o, BLAST)) || (t.max && !t.out && dist(t, at) < BLAST)) && !m.units.some((o) => o.team === v.team && under(o, BLAST + 1)) && fire(m, v)) v.next = m.time + 5;
     }
     if (!v.ammo && dist(v, v.home) < 25) { leave(v); u.x = v.home.x; u.z = v.home.z; u.y = floorAt(u.x, u.z, 0); const a = v.ammo; reset(v); v.ammo = a; }
   }
@@ -134,11 +138,11 @@ function crews(m) {
     if (m.time < m.crewAt[team]) continue;
     m.crewAt[team] = m.time + 6; // one volunteer at a time
     for (const v of m.vehicles) if (v.claim && (v.claim.dead || v.claim.claim !== v)) v.claim = null;
-    const busy = (type) => m.vehicles.filter((v) => v.team === team && v.type === type && (v.claim || (v.driver && !v.driver.isPlayer))).length;
+    const busy = (type) => m.vehicles.filter((v) => v.team === team && v.type === type && (v.claim || (v.driver && !v.driver.human))).length;
     const type = busy('tank') < 1 ? 'tank' : busy('plane') < 1 ? 'plane' : null; // one of each per team
     if (!type) continue;
     const v = m.vehicles.find((o) => o.team === team && o.type === type && !o.dead && !o.driver && !o.claim && o.ammo);
-    const u = v && m.units.filter((o) => o.team === team && o.role === 'patrol' && !o.dead && !o.isPlayer && !o.vehicle && !o.claim).sort((a, b) => dist(a, v) - dist(b, v))[0];
+    const u = v && m.units.filter((o) => o.team === team && o.role === 'patrol' && !o.dead && !o.human && !o.vehicle && !o.claim).sort((a, b) => dist(a, v) - dist(b, v))[0];
     if (u) { v.claim = u; u.claim = v; }
   }
 }
@@ -149,7 +153,7 @@ export function updateVehicles(m, dt) {
     if (v.dead) { if ((v.dead -= dt) <= 0) reset(v); continue; }
     if (v.falling) { v.y -= 14 * dt; v.x += Math.sin(v.yaw) * 10 * dt; v.z += Math.cos(v.yaw) * 10 * dt; if (v.y <= terrain(v.x, v.z)) explode(m, v); continue; }
     if (v.driver?.dead) v.driver = null;
-    if (v.driver && !v.driver.isPlayer) botDrive(m, v);
+    if (v.driver && !v.driver.human) botDrive(m, v);
     if (!v.driver) { // abandoned: coast down; crews rearm empty vehicles after a while
       v.input = { throttle: v.speed > 0 ? -1 : 0, yaw: v.yaw, pitch: v.y > terrain(v.x, v.z) + 1 ? -0.3 : 0 };
       if (!v.ammo && (v.idle += dt) > 60) { v.ammo = STATS[v.type].ammo; v.idle = 0; }
@@ -166,6 +170,7 @@ export function updateVehicles(m, dt) {
     if (b.k < 1) continue;
     for (const u of m.units) if (!u.vehicle && dist(u, b.to) < BLAST && Math.abs(u.y - b.to.y) < 6) m.eliminate(u, b.by);
     for (const v of m.vehicles) if (dist(v, b.to) < BLAST && v.y - b.to.y < 6) damage(m, v, 600, b.by);
+    for (const s of Object.values(m.statues || {})) if (dist(s, b.to) < BLAST) m.hurtStatue(s, 1800, b.by);
     m.events.push({ type: 'boom', ...b.to });
   }
   m.bombs = m.bombs.filter((b) => b.k < 1);

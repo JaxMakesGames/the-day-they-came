@@ -8,7 +8,7 @@ async function boot() {
   const { createControls } = await import('./controls.js');
   const { nearShop, STATIONS, BASES, terrain, floorAt, touching, campfires } = await import('./world.js');
   const { addStations } = await import('./stations.js');
-  const { createMatch, canSee, muzzle, TARGET, CAPTURES } = await import('./bots.js');
+  const { createMatch, muzzle, TARGET, CAPTURES } = await import('./bots.js');
   const { createArms, GUNS } = await import('./combat.js');
   const { createAvatar, createArmy } = await import('./actors.js');
   const { createSight } = await import('./scope.js');
@@ -17,7 +17,12 @@ async function boot() {
   const { createAtmosphere } = await import('./atmosphere.js');
   const { newInventory, summary } = await import('./shop.js');
   const { createMenu, label } = await import('./menu3d.js');
-  const { press, defaults } = await import('./menuData.js');
+  const { press, defaults, typeKey, newMultiplayer, MODES } = await import('./menuData.js');
+  const { createStatues } = await import('./statues.js');
+  const { createWeather } = await import('./weather.js');
+  const { createDaily } = await import('./daily.js');
+  const { createNet } = await import('./net.js');
+  const { createNetMatch } = await import('./netmatch.js');
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
@@ -29,7 +34,7 @@ async function boot() {
 
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('tdtc-settings')) || {}; } catch {}
-  const state = { screen: 'home', team: null, settings: { ...defaults, ...saved } };
+  const state = { screen: 'home', team: null, online: false, mp: newMultiplayer(), settings: { ...defaults, ...saved } };
 
   const backdrop = createScene(), { scene, update } = backdrop;
   const controls = createControls(renderer, scene, state.settings);
@@ -42,10 +47,20 @@ async function boot() {
   let swallow = false; // the trigger pull that closed a menu is not also a shot
   const { createFleetView } = await import('./vehicleView.js');
   const { TEAMS, TEAM } = await import('./teams.js');
-  const { enter, leave, fire, damage, restock } = await import('./vehicles.js');
   const fleet = createFleetView(scene, controls.rig);
   let near = null, clicked = false;
   const atmosphere = createAtmosphere(scene);
+  const statues = createStatues(scene), weather = createWeather(scene, backdrop);
+  const storage = (() => { try { return localStorage; } catch { return { getItem: () => null, setItem: () => {} }; } })();
+  const daily = createDaily(storage);
+  let moved = { tank: 0, fly: 0 }, sniped = -9, now = 0, flying = null, sentAt = 0, offlineTeam = null;
+  const challenge = (id, amount) => { // daily challenges count things you already do
+    const done = daily.add(id, amount);
+    if (!done) return;
+    const coins = daily.collect();
+    state.inv.coins += coins;
+    showBanner('CHALLENGE DONE  +' + coins + ' coins'); bannerTime = 4; sfx.play('buy');
+  };
   const vignette = document.createElement('div'); vignette.id = 'vignette'; renderer.domElement.after(vignette); // darkened screen edges (not in VR)
   const eyeAt = new THREE.Vector3(), eyeForward = new THREE.Vector3(), eyeUp = new THREE.Vector3(), eyeTurn = new THREE.Quaternion();
   const surroundings = (dt, struck, vr) => { // effects and sound that follow your head
@@ -54,31 +69,42 @@ async function boot() {
     sfx.listen(eyeAt, eyeForward, eyeUp);
     const facing = Math.atan2(-eyeForward.x, -eyeForward.z);
     atmosphere.update(dt, match, eyeAt, vr, facing);
+    weather.update(match.clock, dt, eyeAt, vr, state.settings.weather);
+    statues.update(match, dt, eyeAt);
     army.tags(match, eyeAt, facing);
     scoreboard();
     if (struck) sfx.lightning();
     sfx.environment(dt, [...match.fires, ...campfires]);
     sfx.vehicleAudio(match.vehicles, match.player.vehicle, playing);
   };
-  let bannerTime = 0, match, arms, grenade = null, pulling = 0, bottle = null, shake = 0, clock = 0;
-  function newMatch(side) { // choosing a team starts a fresh battle
-    match = createMatch(side, Math.random, state.settings.mode);
-    state.inv = newInventory();
-    arms = createArms(state.inv, match.player);
-    bottle = null; army.bottle.visible = false;
+  let bannerTime = 0, match, arms, pulling = 0, shake = 0, clock = 0;
+  function adopt(next) { // a fresh battle: new inventory, new weapons, back to your spawn
+    match = next;
+    freshKit();
     respawn();
   }
-  const tally = (t) => `${TEAM[t].name} ${match.mode === 'FLAG' ? match.caps[t] + '/' + CAPTURES + ' flags' : match.score[t] + '/' + TARGET}`;
+  function freshKit() {
+    state.inv = newInventory();
+    state.inv.coins += daily.collect();
+    arms = createArms(state.inv, match.player);
+    pulling = 0; if (army.bottle) army.bottle.visible = false;
+  }
+  function newMatch(side) { adopt(createMatch(side, Math.random, state.settings.mode)); } // offline, against bots
+  const tower = () => match.mode === 'TOWER';
+  const health = (t) => { const s = match.statues[t]; return s.out ? 'OUT' : Math.ceil(s.hp / s.max * 100) + '%'; };
+  const tally = (t) => `${TEAM[t].name} ${tower() ? 'statue ' + health(t) : match.mode === 'FLAG' ? match.caps[t] + '/' + CAPTURES + ' flags' : match.score[t] + '/' + TARGET}`;
   const flagState = (t) => {
     const f = match.flags[t];
     return f.carrier ? (f.carrier.isPlayer ? 'YOU HAVE IT' : 'taken by ' + TEAM[f.carrier.team].name) : f.home ? 'at base' : 'dropped';
   };
   const wrist = (t) => tally(t) + (match.mode === 'FLAG' && !match.flags[t].home ? (match.flags[t].carrier ? ' · TAKEN' : ' · DROPPED') : '');
+  const heading = () => !tower() ? null : match.countdown > 0 ? `STARTING IN ${Math.ceil(match.countdown)}` : `STATUES LEFT ${match.standing().length}/4`;
   // score and flag panel for screens (the headset shows the same on your wrist)
   const board = document.createElement('div'); board.id = 'scores'; renderer.domElement.after(board);
   let boardText = '';
   const scoreboard = () => {
-    const html = TEAMS.map((t) => `<div style="border-color:${TEAM[t].css}"><i style="background:${TEAM[t].css}"></i><b>${tally(t)}${t === match.player.team ? ' (you)' : ''}</b>` +
+    const head = heading();
+    const html = (head ? `<div style="border-color:#e3c98f"><b>${head}</b></div>` : '') + TEAMS.map((t) => `<div style="border-color:${TEAM[t].css}"><i style="background:${TEAM[t].css}"></i><b>${tally(t)}${t === match.player.team ? ' (you)' : ''}</b>` +
       (match.mode === 'FLAG' ? `<span>flag ${flagState(t)}</span>` : '') + '</div>').join('');
     if (html !== boardText) board.innerHTML = boardText = html;
     board.hidden = !playing;
@@ -89,6 +115,8 @@ async function boot() {
   function respawn() {
     const p = match.player;
     p.shield = arms.armour();
+    if (match.online) net.send({ t: 'shield', value: p.shield });
+    controls.sit(null);
     controls.spawn(p, BASES[p.team].yaw);
   }
   let zooming = false;
@@ -109,6 +137,47 @@ async function boot() {
     banner.visible = true;
   }
   let playing = false, placeIn = 2, lost = 0;
+  // ---- multiplayer ----
+  const redraw = () => { if (!playing && menu.group.visible && state.screen !== 'shop') menu.draw(state); };
+  const net = createNet({
+    onStatus: (text) => { state.mp.status = text; redraw(); },
+    onMessage: (m) => {
+      const mp = state.mp, live = state.online && match.online;
+      if (m.t === 'servers') mp.servers = m.list;
+      else if (m.t === 'joined') { if (!state.online) offlineTeam = state.team; state.online = true; mp.status = ''; }
+      else if (m.t === 'lobby') {
+        mp.lobby = m;
+        if (live) match.names = new Map(m.players.map((p) => [p.unit, p.name]));
+      } else if (m.t === 'seat') {
+        const next = createNetMatch({ mode: m.mode, team: m.team, id: m.id, send: net.send });
+        const [x, y, z, seq] = m.at;
+        Object.assign(next.player, { x, y, z, seq });
+        next.names = new Map((mp.lobby?.players || []).map((p) => [p.unit, p.name]));
+        state.team = m.team;
+        adopt(next);
+        mp.status = '';
+        placeIn = 2; // you have been moved to your base: bring the menu with you
+      } else if (m.t === 'snap') { if (live) match.apply(m); return; }
+      else if (m.t === 'me') { if (live) Object.assign(match.player, { hp: m.hp, shield: m.shield }); return; }
+      else if (m.t === 'events') { if (live) match.receive(m.list); return; }
+      else if (m.t === 'tp') {
+        if (live) { const [x, y, z, seq] = m.at; Object.assign(match.player, { x, y, z, seq, vehicle: null }); controls.sit(null); controls.spawn(match.player); }
+        return;
+      } else if (m.t === 'restocked') { state.inv.coins -= m.paid; state.message = m.message; sfx.play(m.paid ? 'buy' : 'fail'); if (state.screen === 'shop' && !playing) menu.draw(state); return; }
+      else if (m.t === 'notice') mp.status = m.message;
+      else if (m.t === 'error') { mp.status = m.message; if (state.screen === 'lobby' && !mp.lobby) state.screen = 'mp'; }
+      else if (m.t === 'closed') { if (state.online) { goOffline(); openMenu(); state.screen = 'mp'; } }
+      redraw();
+    }
+  });
+  function goOffline() {
+    const status = state.mp.status;
+    state.online = false; state.mp.lobby = null; state.mp.status = status;
+    state.team = offlineTeam;
+    newMatch(state.team || 'gorillas');
+    placeIn = 2;
+  }
+
   newMatch('gorillas');
   addStations(scene);
   const openButton = createMenu(scene); // floating OPEN SHOP button at your team's counter
@@ -116,8 +185,8 @@ async function boot() {
   warning.position.set(0, 0, -1.2);
   warning.visible = false;
   controls.camera.add(warning);
-  const guide = () => `WASD move · Space jump · Click fire · R reload · Q weapon · E shop · Esc menu | HP ${match.player.hp} Shield ${match.player.shield} · ${arms.weapon || 'no weapon'} ${arms.ammoText()} · F flag · V scope · Coins ${state.inv.coins}`;
-  const canShop = () => playing && !match.player.dead && nearShop(controls.pos, state.team);
+  const guide = () => match.player.out ? 'ELIMINATED · your statue fell · WASD move and watch · Esc menu' : `WASD move · Space jump · Click fire · R reload · Q weapon · E shop · Esc menu | HP ${match.player.hp} Shield ${match.player.shield} · ${arms.weapon || 'no weapon'} ${arms.ammoText()} · F flag · V scope · Coins ${state.inv.coins}`;
+  const canShop = () => playing && !match.player.dead && nearShop(controls.pos, match.player.team);
   function openShop() {
     playing = false;
     sfx.play('open');
@@ -137,6 +206,7 @@ async function boot() {
   function openMenu() {
     playing = false;
     state.screen = 'home';
+    state.daily = daily.list();
     state.inVR = renderer.xr.isPresenting;
     menu.draw(state);
     menu.group.visible = true;
@@ -146,6 +216,7 @@ async function boot() {
     document.exitPointerLock?.();
   }
   function startPlaying() {
+    if (!state.online && match.winner && tower()) match.reset();
     playing = true;
     battle.held = true; // the click or trigger that closed a menu must not fire
     swallow = renderer.xr.isPresenting;
@@ -156,10 +227,39 @@ async function boot() {
       lock();
     }
   }
+  function showResults() {
+    playing = false;
+    state.screen = 'results';
+    state.results = { order: match.standings || [match.winner, ...TEAMS.filter((t) => t !== match.winner && !match.statues[t].out), ...TEAMS.filter((t) => t !== match.winner && match.statues[t].out)],
+      mine: match.player.team, won: match.winner === match.player.team, online: match.online, note: match.online ? 'The server starts the next match shortly.' : '' };
+    state.inVR = renderer.xr.isPresenting;
+    banner.visible = false;
+    menu.draw(state);
+    menu.group.visible = true;
+    controls.level();
+    placeIn = 2;
+    $('hud').textContent = '';
+    document.exitPointerLock?.();
+  }
+  // what the menu asks the game to do online
+  function online(action) {
+    const mp = state.mp, player = state.settings.name;
+    if (action === 'connect') net.connect();
+    else if (action === 'list') { if (net.connect()) net.send({ t: 'list' }); }
+    else if (action === 'mpMake' || action === 'joinCode' || action.startsWith('join:')) {
+      if (!net.connect()) return;
+      state.screen = 'lobby'; mp.lobby = null; mp.status = 'Joining…';
+      if (action === 'mpMake') net.send({ t: 'create', name: mp.room, player, options: mp.create });
+      else if (action === 'joinCode') net.send({ t: 'joinCode', code: mp.code, player });
+      else net.send({ t: 'join', id: action.slice(5), player });
+    } else if (action.startsWith('pick:')) net.send({ t: 'team', team: action.slice(5) });
+    else if (action === 'mpLeave') { net.send({ t: 'leave' }); if (state.online) goOffline(); mp.status = ''; state.screen = 'mp'; }
+  }
   function select(button) {
     sfx.unlock();
     sfx.play('click');
     const id = button.button.userData.id;
+    const leavingResults = state.screen === 'results' && id === 'home' && !state.online;
     if (id === 'vr') return enterVR();
     if (id === 'open') return openShop();
     if (id === 'close') return startPlaying();
@@ -167,32 +267,42 @@ async function boot() {
       const ok = arms.toggle(id.slice(5));
       state.message = ok ? '' : 'Buy it first.';
       sfx.play(ok ? 'attach' : 'fail');
+      if (ok && match.online) net.send({ t: 'shield', value: match.player.shield });
       return menu.draw(state);
     }
     if (id.startsWith('buy:')) {
       const item = id.slice(4);
       if (item === 'tankAmmo' || item === 'planeBombs') {
-        const before = state.inv.coins;
-        state.message = restock(match, state.inv, item === 'tankAmmo' ? 'tank' : 'plane', match.player.team, item === 'tankAmmo' ? 150 : 200);
-        sfx.play(state.inv.coins < before ? 'buy' : 'fail');
+        const type = item === 'tankAmmo' ? 'tank' : 'plane', price = item === 'tankAmmo' ? 150 : 200, before = state.inv.coins;
+        if (match.online) {
+          state.message = before < price ? 'Not enough coins.' : (net.send({ t: 'restock', type }), 'Asking the server…');
+        } else {
+          state.message = match.restock(state.inv, type, match.player.team, price);
+          sfx.play(state.inv.coins < before ? 'buy' : 'fail');
+        }
         return menu.draw(state);
       }
       const result = arms.purchase(item, performance.now() / 1000);
       state.message = result.ok ? result.message + (GUNS[item] || item === 'grenade' || item === 'molotov' ? ' It is in your right hand.' : '') : result.message;
       sfx.play(result.ok ? 'buy' : 'fail');
-      if (result.ok) sfx.play('pickup');
+      if (result.ok) { sfx.play('pickup'); challenge('buy', 1); if (match.online) net.send({ t: 'shield', value: match.player.shield }); }
       return menu.draw(state);
     }
     const action = press(state, id);
     try { localStorage.setItem('tdtc-settings', JSON.stringify(state.settings)); } catch {}
-    if (action?.startsWith('spawn') || (id === 'mode' && state.team)) { newMatch(state.team || 'gorillas'); placeIn = 2; }
     sfx.setVolume(state.settings.sound);
+    state.daily = daily.list();
+    if (!state.online && (action?.startsWith('spawn') || leavingResults || (id === 'mode' && state.team))) { newMatch(state.team || 'gorillas'); placeIn = 2; }
     if (action === 'play' || action === 'spawn-play') return startPlaying();
-    if (action === 'exit') {
+    if (action === 'mpPlay') { if (state.online && match.online && state.mp.lobby?.you) return startPlaying(); }
+    else if (action === 'again') { match.reset(); return startPlaying(); }
+    else if (action === 'watch') return startPlaying();
+    else if (action === 'exit') {
+      if (state.online) online('mpLeave');
       renderer.xr.getSession()?.end();
       $('goodbye').hidden = false;
       return;
-    }
+    } else if (action) { online(action); placeIn = 2; }
     menu.draw(state);
   }
 
@@ -230,8 +340,21 @@ async function boot() {
     const b = mouseHit();
     if (b) select(b);
   });
-  addEventListener('keydown', (e) => { if (e.code === 'Escape' && (playing || state.screen === 'shop')) openMenu();
-    if (e.code === 'KeyE' && canShop()) openShop(); });
+  addEventListener('keydown', (e) => {
+    if (!playing && menu.group.visible && $('goodbye').hidden) { // menus by keyboard
+      if (state.screen === 'keyboard') {
+        if (e.key === 'Backspace') { e.preventDefault(); return select({ button: { userData: { id: 'keyDel' } } }); }
+        if (e.key === 'Escape') return select({ button: { userData: { id: 'keyCancel' } } });
+        if (e.key === 'Enter' && !menu.focused()) return select({ button: { userData: { id: 'keyOk' } } });
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) { e.preventDefault(); typeKey(state, e.key); return menu.draw(state); }
+      }
+      const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Tab: e.shiftKey ? -1 : 1 }[e.key];
+      if (by) { e.preventDefault(); return menu.step(by); }
+      if (e.key === 'Enter') { e.preventDefault(); const b = menu.focused(); if (b) select(b); return; }
+    }
+    if (e.code === 'Escape' && (playing || state.screen === 'shop')) openMenu();
+    if (e.code === 'KeyE' && canShop()) openShop();
+  });
   document.addEventListener('pointerlockchange', () => {
     if (!document.pointerLockElement && playing && !renderer.xr.isPresenting) openMenu();
   });
@@ -260,10 +383,13 @@ async function boot() {
     last = time;
     const struck = update(time, match.player, renderer.xr.isPresenting);
     const vr = renderer.xr.isPresenting;
-    const me = match.player, alive = playing && !me.dead;
+    now = time / 1000;
+    // an online battle carries on while you are in a menu
+    if (match.online) { match.update(dt); happenings(); }
+    const me = match.player, alive = playing && !me.dead, walking = playing && (!me.dead || !!me.out);
     const v = me.vehicle;
     controls.sit(v && alive ? { x: v.x, y: v.y + (v.type === 'tank' ? 3.6 : 3.1), z: v.z } : null);
-    const input = v && alive ? controls.drive(dt) : controls.update(dt, alive);
+    const input = v && alive ? controls.drive(dt) : controls.update(dt, walking);
     if (vr && playing && headAngle.setFromQuaternion(controls.camera.quaternion, 'YXZ').x > -0.3) ahead = headAngle.y;
     const wristAim = pointers.map((p, i) => {
       const a = vr && alive && !v ? wristShop.aim(p.controller, controls.hands[i].side) : null;
@@ -279,15 +405,28 @@ async function boot() {
     fleet.held.visible = !!me.vehicle;
     if (me.vehicle) { const h = controls.camera.position; fleet.held.position.set(h.x, h.y - 0.5, h.z - 0.6); fleet.held.rotation.z = -(input.look?.yaw || 0) + (me.vehicle.yaw || 0); }
     if (input.menu && (playing || state.screen === 'shop')) openMenu();
+    else if (input.menu && !playing && state.online && match.player.team) startPlaying();
     if (!me.vehicle) Object.assign(me, { x: controls.pos.x, y: controls.pos.y, z: controls.pos.z });
     if (playing) battle(dt, input, alive);
-    army.update(match, playing ? dt : 0);
-    fleet.update(match, playing ? dt : 0, me.vehicle, vr);
+    if (match.online && alive && !me.vehicle && now - sentAt > 0.066) { // tell the server where you are
+      sentAt = now;
+      controls.camera.getWorldDirection(eyeForward);
+      me.dir = Math.atan2(eyeForward.x, eyeForward.z);
+      net.send({ t: 'pos', seq: me.seq, p: [me.x, me.y, me.z].map((n) => Math.round(n * 100) / 100), dir: Math.round(me.dir * 100) / 100, weapon: arms.weapon });
+    } else if (match.online && walking && me.out && now - sentAt > 0.2) { sentAt = now; net.send({ t: 'pos', seq: me.seq, p: [me.x, me.y, me.z], dir: 0, weapon: null }); }
+    const mine = match.projectiles.find((p) => p.free && p.by === me);
+    army.nade.visible = mine?.kind === 'grenade';
+    army.bottle.visible = mine?.kind === 'molotov';
+    if (mine) { const model = mine.kind === 'grenade' ? army.nade : army.bottle; model.position.set(mine.x, mine.y, mine.z); model.rotation.x += mine.kind === 'molotov' ? dt * 9 : 0; }
+    const moving = playing || match.online;
+    army.update(match, moving ? dt : 0);
+    fleet.update(match, moving ? dt : 0, me.vehicle, vr);
     surroundings(dt, struck, vr);
     avatar.gun.parent && (avatar.gun.parent.userData.seated = !!me.vehicle);
     avatar.update(me.team, arms.weapon, [`HEALTH ${me.hp}/150`, `ARMOUR ${me.shield}/50`, `WEAPON ${(arms.weapon || 'none').toUpperCase()}`,
-      `AMMO ${arms.ammoText()}`, ...TEAMS.map(wrist)], dt, { armour: arms.worn('armour'), helmet: arms.worn('helmet'), scope: arms.worn('scope') });
+      `AMMO ${arms.ammoText()}`, ...(heading() ? [heading()] : []), ...TEAMS.map(wrist)], dt, { armour: arms.worn('armour'), helmet: arms.worn('helmet'), scope: arms.worn('scope') });
     wristShop.update(avatar.arms, controls.hands, vr && playing && !me.dead && !me.vehicle);
+    if (playing && match.countdown > 0) { showBanner(`LAST TOWER STANDING · ${Math.ceil(match.countdown)}`); bannerTime = 0.4; }
     wristShop.highlight(wristAim.filter((a, i) => a?.over && playing).map((a) => a.button));
     controls.rig.userData.reach = arms.weapon === 'sniper' ? 0.8 : arms.weapon === 'rifle' ? 0.6 : arms.weapon === 'pistol' ? 0.2 : 0;
     flash.material.opacity = shake = Math.max(0, shake - dt);
@@ -297,7 +436,7 @@ async function boot() {
     const hovered = playing ? [] : (vr ? pointers.map((p, i) => { const b = p.aim(); reach[i] = b?.distance; return b; }) : [mouseHit()]);
     const nearShopNow = canShop();
     if (nearShopNow && !openButton.group.visible) {
-      const s = STATIONS[state.team];
+      const s = STATIONS[match.player.team];
       openButton.draw({ screen: 'open' });
       openButton.group.position.set(s.x, terrain(s.x, s.z) + 1.7, s.z + s.front * 0.6);
       openButton.group.rotation.y = s.front > 0 ? 0 : Math.PI;
@@ -353,15 +492,28 @@ async function boot() {
     const [from, dir] = aimRay(), to = fleet.prompt.position.clone().sub(from);
     if (to.addScaledVector(dir, -to.dot(dir)).length() < 0.7) {
       input.fire = false; // aiming at the wheel never shoots
-      if (press && enter(match, me, near)) { sfx.play('attach'); fleet.prompt.visible = false; battle.held = true; }
+      if (press) {
+        const inside = match.enter(me, near); // online the server answers a moment later
+        if (inside || match.online) { sfx.play('attach'); fleet.prompt.visible = false; battle.held = true; }
+      }
     }
   }
   function driving(dt, v, input) {
-    v.input = { throttle: input.throttle, yaw: input.look.yaw, pitch: input.look.pitch };
-    if (input.fire) sfx.play(fire(match, v, input.look.pitch) ? (v.type === 'tank' ? 'launch' : 'attach') : 'empty');
+    const order = { throttle: input.throttle, yaw: input.look.yaw, pitch: input.look.pitch };
+    if (match.online) match.drive(order); else v.input = order;
+    if (input.fire) {
+      const fired = match.fireVehicle(v, input.look.pitch);
+      sfx.play(fired ? (v.type === 'tank' ? 'launch' : 'attach') : 'empty');
+      if (fired) challenge(v.type === 'tank' ? 'shells' : 'bombs', 1);
+    }
+    const kind = v.type === 'tank' ? 'tank' : 'fly';
+    if (flying !== v) { flying = v; moved[kind] = 0; }
+    moved[kind] += Math.abs(v.speed) * dt;
+    if (moved[kind] >= 5) { challenge(kind, Math.round(moved[kind])); moved[kind] = 0; }
     if (input.exit && (v.type === 'tank' || (v.speed < 4 && v.y - terrain(v.x, v.z) < 1.5))) {
-      leave(v); const me = match.player;
-      controls.sit(null); controls.spawn(me); Object.assign(controls.pos, { x: me.x, y: me.y, z: me.z });
+      match.leave(match.player);
+      const me = match.player;
+      if (!match.online) { controls.sit(null); controls.spawn(me); Object.assign(controls.pos, { x: me.x, y: me.y, z: me.z }); }
     }
   }
 
@@ -410,34 +562,12 @@ async function boot() {
     }
     battle.held = input.fire;
     if (pulling > 0 && (pulling -= dt) <= 0 && !me.dead) throwGrenade(camera);
-    if (grenade) {
-      grenade.vy -= 12 * dt;
-      grenade.x += grenade.vx * dt; grenade.y += grenade.vy * dt; grenade.z += grenade.vz * dt;
-      const floor = floorAt(grenade.x, grenade.z, grenade.y) + 0.12;
-      if (grenade.y < floor) { grenade.y = floor; grenade.vx *= 0.5; grenade.vz *= 0.5; grenade.vy = 0; }
-      army.nade.position.set(grenade.x, grenade.y, grenade.z);
-      if ((grenade.fuse -= dt) <= 0) {
-        for (const u of match.units) if (Math.hypot(u.x - grenade.x, u.y - grenade.y, u.z - grenade.z) < 5) match.hurt(u, 110, me);
-        army.explode(grenade);
-        sfx.play('boom', 1 - Math.hypot(me.x - grenade.x, me.z - grenade.z) / 60, grenade);
-        shudder(grenade);
-        grenade = null; army.nade.visible = false;
-      }
-    }
-    if (bottle) {
-      bottle.vy -= 12 * dt;
-      bottle.x += bottle.vx * dt; bottle.y += bottle.vy * dt; bottle.z += bottle.vz * dt;
-      army.bottle.position.set(bottle.x, bottle.y, bottle.z); army.bottle.rotation.x += dt * 9;
-      const ground = floorAt(bottle.x, bottle.z, bottle.y - 0.2);
-      bottle.life -= dt;
-      if (bottle.y <= ground + 0.1 || bottle.life <= 0 || touching(bottle.x, bottle.y, bottle.z)) {
-        // nothing burns outside the map or in the sea
-        if (bottle.x < 28 && match.addFire(bottle.x, floorAt(bottle.x, bottle.z, bottle.y), bottle.z, me))
-          sfx.play('shatter', 1 - Math.hypot(me.x - bottle.x, me.z - bottle.z) / 50, bottle);
-        bottle = null; army.bottle.visible = false;
-      }
-    }
-    match.update(dt);
+    if (!match.online) { match.update(dt); happenings(); }
+  }
+
+  // react to what happened in the match
+  function happenings() {
+    const me = match.player;
     for (const e of match.events.splice(0)) {
       const heard = (range) => 1 - Math.hypot(e.x - me.x, e.z - me.z) / range;
       if (e.type === 'launch') { sfx.play('launch', heard(60), e); continue; }
@@ -445,18 +575,37 @@ async function boot() {
       if (e.type === 'throw') { sfx.play('grenade', heard(30), e); continue; }
       if (e.type === 'boom') { army.explode(e); sfx.play('boom', heard(90), e); shudder(e); continue; }
       if (e.type === 'molotov') { sfx.play('shatter', heard(40), e); continue; }
-      if (e.type === 'shot') {
-        army.tracer(muzzle(e.from), { x: e.to.x, y: e.to.y + 1, z: e.to.z });
-        const near = 1 - Math.hypot(e.from.x - me.x, e.from.z - me.z) / 30;
-        if (near > 0.1 && clock <= 0) { sfx.play('pistol', near * 0.35, e.from); clock = 0.12; }
-      } else if (e.type === 'hurt') { sfx.play('hurt'); shake = 0.45; }
+      if (e.type === 'shot' || (e.type === 'gunshot' && e.by !== me)) {
+        const bot = e.type === 'shot', from = bot ? e.from : e.by;
+        army.tracer(bot ? muzzle(from) : e.from, bot ? { x: e.to.x, y: e.to.y + 1, z: e.to.z } : e.to);
+        const near = 1 - Math.hypot(from.x - me.x, from.z - me.z) / 30;
+        if (near > 0.1 && clock <= 0) { sfx.play('pistol', near * 0.35, from); clock = 0.12; }
+      } else if (e.type === 'hurt') { if (e.unit === me) { sfx.play('hurt'); shake = 0.45; } }
       else if (e.type === 'kill') {
-        if (e.by.isPlayer) state.inv.coins += 50;
+        if (e.by.isPlayer) {
+          state.inv.coins += 50;
+          challenge('kills', 1);
+          if (now - sniped < 1.5) challenge('sniper', 1);
+        }
         if (e.victim.isPlayer) showBanner('ELIMINATED - respawning');
-      } else if (e.type === 'respawn') { respawn(); banner.visible = false; }
-      else if (e.type === 'flag') { showBanner(e.text); sfx.play('flag'); bannerTime = 3; }
-      else if (e.type === 'newmatch') { state.inv = newInventory(); arms = createArms(state.inv, me); }
-      else { showBanner('VICTORY: ' + TEAM[e.team].name + ' WIN!'); bannerTime = 0; sfx.play(e.team === me.team ? 'win' : 'lose'); }
+      } else if (e.type === 'respawn') { if (e.unit === me) { respawn(); banner.visible = false; } }
+      else if (e.type === 'capture') { if (e.by === me) challenge('capture', 1); }
+      else if (e.type === 'statueHit') { if (e.by === me) challenge('statue', e.amount); }
+      else if (e.type === 'warning') {
+        showBanner(e.team === me.team ? `YOUR STATUE IS AT ${e.percent}%!` : `${TEAM[e.team].one} STATUE AT ${e.percent}%`);
+        bannerTime = 3.5; sfx.play('siren', e.team === me.team ? 0.8 : 0.35, match.statues[e.team]);
+      } else if (e.type === 'eliminated') {
+        showBanner(e.team === me.team ? 'YOUR STATUE HAS FALLEN' : `${TEAM[e.team].name} ELIMINATED · ${e.left} LEFT`);
+        bannerTime = 5; army.explode(e); sfx.play('boom', 1); shudder(e);
+      } else if (e.type === 'flag') { showBanner(e.text); sfx.play('flag'); bannerTime = 3; }
+      else if (e.type === 'newmatch') {
+        freshKit();
+        banner.visible = false;
+        if (state.screen === 'results') { state.screen = state.online ? 'home' : state.screen; redraw(); }
+      } else if (e.type === 'win') {
+        showBanner('VICTORY: ' + TEAM[e.team].name + ' WIN!'); bannerTime = 0; sfx.play(e.team === me.team ? 'win' : 'lose');
+        if (tower()) showResults();
+      }
     }
   }
 
@@ -473,11 +622,12 @@ async function boot() {
     const vr = renderer.xr.isPresenting, hand = controls.hands.find((h) => h.side > 0);
     const from = vr ? controls.rig.localToWorld(hand.local.clone()) : camera.getWorldPosition(new THREE.Vector3());
     const dir = new THREE.Vector3(0, 0, -1).applyQuaternion((vr ? hand.aim : camera).getWorldQuaternion(new THREE.Quaternion()));
-    grenade = { x: from.x, y: from.y, z: from.z, vx: dir.x * 13, vy: dir.y * 13 + 3, vz: dir.z * 13, fuse: 2 };
-    army.nade.visible = true;
+    match.throwItem(match.player, 'grenade', from, { x: dir.x * 13, y: dir.y * 13 + 3, z: dir.z * 13 });
+    challenge('throws', 1);
   }
 
   function shoot(camera) {
+    if (match.countdown > 0 || match.over) return;
     const kind = arms.fire();
     if (!kind) return;
     if (kind === 'empty') return sfx.play('empty');
@@ -498,29 +648,14 @@ async function boot() {
       const swing = vr && handSpeed.length() > 1.5;
       const v = swing ? handSpeed.clone().multiplyScalar(2.2) : dir.clone().multiplyScalar(12).add(new THREE.Vector3(0, 3, 0));
       if (v.length() > 18) v.setLength(18);
-      bottle = { x: from.x, y: from.y, z: from.z, vx: v.x, vy: v.y, vz: v.z, life: 4 };
-      army.bottle.visible = true;
-      return;
+      match.throwItem(me, 'molotov', from, v);
+      return challenge('throws', 1);
     }
     sfx.play(kind);
-    if (kind === 'sniper') { avatar.play('bolt'); sfx.play('bolt'); }
+    if (kind === 'sniper') { avatar.play('bolt'); sfx.play('bolt'); sniped = now; }
     if (vr && arms.worn('scope')) avatar.scope.group.getWorldPosition(from);
-    let best = null, range = GUNS[kind].range;
-    for (const u of match.units) {
-      if (u.dead || u.team === me.team) continue;
-      const c = new THREE.Vector3(u.x, u.y + 0.95, u.z).sub(from), t = c.dot(dir);
-      if (t > 0 && t < range && c.addScaledVector(dir, -t).length() < 0.65) { best = u; range = t; }
-    }
-    // the ray test uses eye-to-target cover, so you can't shoot through bunkers
-    if (best && !canSee(me, best)) best = null;
-    for (const v of match.vehicles) { // vehicles are tough: a hit does little
-      if (v.dead || v.team === me.team) continue;
-      const c = new THREE.Vector3(v.x, v.y + 1.6, v.z).sub(from), t = c.dot(dir);
-      if (t > 0 && t < range && c.addScaledVector(dir, -t).length() < 2.4) { damage(match, v, Math.min(30, GUNS[kind].damage), me); best = null; range = t; break; }
-    }
-    const end = dir.clone().multiplyScalar(best ? range : 40).add(from);
-    army.tracer(from, end);
-    if (best) match.hurt(best, GUNS[kind].damage, me);
+    const end = match.shoot(me, from, dir, kind);
+    if (end) army.tracer(from, end);
   }
 }
 
