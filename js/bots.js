@@ -1,8 +1,14 @@
 // The 50 v 50 battle and Capture the Flag. No graphics, so matches can be simulated.
-import { BASES, boxes, terrain, floorAt, step } from './world.js';
+import { createFleet, updateVehicles, enter, damage } from './vehicles.js';
+import { BASES, BOUNDS, boxes, terrain, floorAt, step } from './world.js';
 export const TARGET = 250, CAPTURES = 5;
 const TEAMS = ['gorillas', 'baboons'], other = (t) => (t === 'gorillas' ? 'baboons' : 'gorillas');
 const LANES = [-30, -22, -14, -6, 4, 12, 22];
+export const GUNS = { rifle: { dmg: 10, mag: 20, wait: 0.9, range: 32 }, pistol: { dmg: 12, mag: 10, wait: 1.2, range: 24 }, sniper: { dmg: 55, mag: 5, wait: 6, range: 70 } };
+export function muzzle(u) {
+  const f = u.weapon === 'sniper' ? 1.75 : u.weapon === 'rifle' ? 1.4 : 1.05;
+  return { x: u.x + Math.sin(u.dir) * f + Math.cos(u.dir) * 0.12, y: u.y + 1.18, z: u.z + Math.cos(u.dir) * f - Math.sin(u.dir) * 0.12 };
+}
 export const flagHome = (team) => ({ x: -10, z: BASES[team].z * 0.97 });
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -31,19 +37,25 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG') {
     const b = BASES[u.team], inward = -Math.sign(b.z);
     const x = u.isPlayer ? b.x : b.x + (rnd() - 0.5) * 26, z = u.isPlayer ? b.z : b.z + inward * (rnd() * 7 - 2);
     Object.assign(u, { x, z, y: floorAt(x, z, 0), vy: 0, grounded: true, hp: 150, shield: u.isPlayer ? u.shield || 0 : rnd() < 0.3 ? 25 : 0,
-      dead: 0, safe: 2.5, cool: rnd(), nades: u.id % 2 ? 2 : 0, mollies: u.id % 5 === 0 ? 1 : 0, throwing: null, throwAt: Math.max(u.throwAt || 0, (m.time || 0) + 4 + rnd() * 10), think: rnd() * 0.6, target: null, sees: false, dir: 0, side: 0, acc: 0, goal: null });
+      weapon: u.id % 8 === 1 ? 'sniper' : u.id % 4 === 2 ? 'pistol' : 'rifle', rounds: 0, reload: 0, vehicle: null, claim: null, dead: 0, safe: 2.5, cool: rnd(), nades: u.id % 2 ? 2 : 0, mollies: u.id % 5 === 0 ? 1 : 0, throwing: null, throwAt: Math.max(u.throwAt || 0, (m.time || 0) + 4 + rnd() * 10), think: rnd() * 0.6, target: null, sees: false, dir: 0, side: 0, acc: 0, goal: null });
   };
   m.pickUp = (u) => {
     const f = m.flags[other(u.team)];
-    if (u.dead || f.carrier || m.over || m.mode !== 'FLAG' || dist(u, f) > 1.8) return false;
+    if (u.dead || u.vehicle || f.carrier || m.over || m.mode !== 'FLAG' || dist(u, f) > 1.8) return false;
     f.carrier = u; f.home = false;
     say(`${u.team.toUpperCase()} TOOK THE ${f.team.toUpperCase().slice(0, -1)} FLAG`);
     return true;
   };
+  // bombs and blown-up vehicles: everyone nearby, whatever their armour or team
+  m.eliminate = (u, by) => {
+    if (u.dead || u.safe > 0 || u.vehicle) return;
+    u.shield = 0;
+    m.hurt(u, 9999, by && by.team !== u.team ? by : { team: other(u.team) });
+  };
   m.carrying = (u) => m.flags[other(u.team)].carrier === u;
   function win(t) { m.winner = t; m.over = 8; m.events.push({ type: 'win', team: t }); }
   m.hurt = (u, amount, by) => {
-    if (u.dead || u.safe > 0 || m.over || u.team === by.team) return false;
+    if (u.dead || u.safe > 0 || m.over || u.vehicle || u.team === by.team) return false;
     const used = Math.min(u.shield, amount);
     u.shield -= used; u.hp -= amount - used;
     if (u.isPlayer) m.events.push({ type: 'hurt' });
@@ -61,7 +73,7 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG') {
   };
   // Molotov game effect: a short-lived damage circle that stays inside the map
   m.addFire = (x, y, z, by) => {
-    if (x < -42 || x > 31 || Math.abs(z) > 70) return false;
+    if (x < BOUNDS.x0 || x > BOUNDS.x1 || Math.abs(z) > BOUNDS.z) return false;
     m.fires.push({ x, y, z, t: 8, tick: 0, radius: 3.5, by });
     if (m.fires.length > 6) { // drop a bot's fire before the player's
       const i = m.fires.findIndex((f) => !f.by.isPlayer);
@@ -144,16 +156,19 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG') {
   function think(u) {
     let best = null, d = 1e9;
     for (const o of m.units) {
-      if (o.team === u.team || o.dead) continue;
+      if (o.team === u.team || o.dead || o.vehicle) continue;
       const q = dist(o, u) * (m.flags[u.team].carrier === o ? 0.4 : 0.8 + rnd() * 0.4);
       if (q < d) { best = o; d = q; }
     }
     u.target = best;
-    u.sees = !!best && dist(u, best) < 32 && canSee(u, best);
+    u.sees = !!best && dist(u, best) < GUNS[u.weapon].range && canSee(u, best);
   }
   function goal(u) {
     const mine = m.flags[u.team], theirs = m.flags[other(u.team)];
     if (theirs.carrier === u) return flagHome(u.team);
+    if (u.claim) return { x: u.claim.x, z: u.claim.z, escort: true };
+    const bomb = m.bombs.find((b) => dist(u, b.to) < 12); // run out of the red ring
+    if (bomb) return { x: u.x + (u.x - bomb.to.x) * 4 + 0.1, z: u.z + (u.z - bomb.to.z) * 4, escort: true };
     const esc = m.escorts[u.team], i = esc.list.indexOf(u);
     if (i >= 0) return { x: esc.of.x + Math.cos(i * 1.26) * 2.5, z: esc.of.z + Math.sin(i * 1.26) * 2.5, escort: true };
     if (u.role === 'attack' && !theirs.carrier) return theirs;
@@ -166,7 +181,7 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG') {
     if (!u.goal || dist(u, u.goal) < 3) { // guards roam their base, patrols roam the whole field
       const h = flagHome(u.team);
       u.goal = u.role === 'defend' ? { x: h.x + rnd() * 24 - 8, z: h.z * (0.6 + rnd() * 0.38) }
-        : { x: LANES[Math.floor(rnd() * 7)], z: (rnd() - 0.5) * 100 };
+        : { x: u.id % 10 === 3 ? -70 - rnd() * 90 : LANES[Math.floor(rnd() * 7)], z: (rnd() - 0.5) * 110 };
     }
     return u.goal;
   }
@@ -198,6 +213,7 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG') {
     const p = m.player;
     escorts();
     for (const u of m.units) {
+      if (u.vehicle && !u.dead) { u.safe -= dt; continue; }
       if (u.dead) { u.dead -= dt; if (u.dead <= 0) { m.spawn(u); if (u.isPlayer) m.events.push({ type: 'respawn' }); } continue; }
       u.safe -= dt;
       if (u.isPlayer) continue;
@@ -209,21 +225,30 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG') {
       if (u.throwing) { windUp(u, t); continue; }
       tryThrow(u);
       move(u, t);
-      if ((u.cool -= t) <= 0 && u.sees && u.target) {
-        u.cool = 0.9 + rnd();
-        m.events.push({ type: 'shot', from: u, to: u.target });
-        if (rnd() < u.skill * (1 - dist(u, u.target) / 50) * (u.target.isPlayer ? 0.5 : u.target.role === 'attack' || m.carrying(u.target) ? 0.2 : 1)) m.hurt(u.target, 10, u);
+      if (u.claim && dist(u, u.claim) < 5) enter(m, u, u.claim);
+      if (u.vehicle) continue;
+      u.reload -= t;
+      if ((u.cool -= t) <= 0 && u.reload <= 0 && u.sees && u.target) {
+        const gun = GUNS[u.weapon];
+        u.cool = gun.wait + rnd();
+        if (++u.rounds >= gun.mag) { u.rounds = 0; u.reload = 2; }
+        const tank = rnd() < 0.15 && m.vehicles.find((v) => v.team !== u.team && !v.dead && dist(u, v) < gun.range);
+        m.events.push({ type: 'shot', from: u, to: tank || u.target });
+        if (tank) damage(m, tank, gun.dmg / 2, u);
+        else if (rnd() < u.skill * (1 - dist(u, u.target) / (gun.range * 1.6)) * (u.target.isPlayer ? 0.5 : u.target.role === 'attack' || m.carrying(u.target) ? 0.2 : 1)) m.hurt(u.target, gun.dmg, u);
       }
     }
     fly(dt);
     burn(dt);
+    updateVehicles(m, dt);
     flags(dt);
   };
   m.reset = () => {
     for (const t of TEAMS) { m.score[t] = m.caps[t] = 0; sendHome(m.flags[t]); }
-    m.winner = null; m.over = 0; m.fires = []; m.projectiles = []; m.units.forEach(m.spawn);
+    m.winner = null; m.over = 0; m.fires = []; m.projectiles = []; createFleet(m); m.units.forEach(m.spawn);
     m.events.push({ type: 'newmatch' }, { type: 'respawn' });
   };
+  createFleet(m);
   m.units.forEach(m.spawn);
   return m;
 }

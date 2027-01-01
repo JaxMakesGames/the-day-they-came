@@ -10,7 +10,9 @@ export const ITEMS = [
   { id: 'scope', name: 'SCOPE', price: 200, max: 1 },
   { id: 'rifleAmmo', name: 'RIFLE AMMO', price: 75, max: 6, note: '60 rounds' },
   { id: 'pistolAmmo', name: 'PISTOL AMMO', price: 40, max: 6, note: '20 rounds' },
-  { id: 'sniperAmmo', name: 'SNIPER AMMO', price: 100, max: 6, note: '5 rounds' }];
+  { id: 'sniperAmmo', name: 'SNIPER AMMO', price: 100, max: 6, note: '5 rounds' },
+  { id: 'tankAmmo', name: 'TANK MOLOTOVS', price: 150, max: 1, note: 'refill to 5' },
+  { id: 'planeBombs', name: 'JET BOMBS', price: 200, max: 1, note: 'refill to 3' }];
 export const newInventory = () => ({ coins: 1500, owned: {}, off: {} });
 export function buy(inv, id) {
   const item = ITEMS.find((i) => i.id === id), have = inv.owned[id] || 0;

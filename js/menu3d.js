@@ -43,12 +43,13 @@ export function createMenu(scene) {
     add(g, x, y, 0);
     buttons.push({ button: g, block, color });
   }
-  function drawShop({ inv, message }) {
-    add(label([`WEAPON SHOP    COINS: ${inv.coins}`, message || `Armour ${shield(inv)}/50`, 'Inventory: ' + summary(inv)], 2.5, 0.36, 46, 'rgba(12,20,26,0.95)', 11), 0, 0.72, 0);
+  function drawShop({ inv, message, load }) {
+    add(label([`WEAPON SHOP    COINS: ${inv.coins}`, message || load || `Armour ${shield(inv)}/50`, 'Inventory: ' + summary(inv)], 2.5, 0.36, 46, 'rgba(12,20,26,0.95)', 11), 0, 0.72, 0);
     ITEMS.forEach((item, i) => {
-      const x = (i % 6 - 2.5) * 0.52, y = i < 6 ? 0.22 : -0.45;
-      add(label([item.name, `${item.price} coins  (have ${inv.owned[item.id] || 0})`, item.note || ' '], 0.5, 0.65, 34, 'rgba(30,48,58,0.95)', 11), x, y, -0.01);
-      const shown = model(item.id);
+      const x = (i % 7 - 3) * 0.49, y = i < 7 ? 0.22 : -0.45;
+      add(label([item.name, `${item.price} coins`, item.note || `have ${inv.owned[item.id] || 0}`], 0.47, 0.65, 34, 'rgba(30,48,58,0.95)', 11), x, y, -0.01);
+      const shown = model({ tankAmmo: 'molotov', planeBombs: 'grenade' }[item.id] || item.id);
+      if (item.id === 'tankAmmo') for (const dx of [-0.08, 0.08]) { const m = model('molotov'); m.position.x = dx; shown.add(m); }
       if (item.id === 'sniper') { const sc = model('scope'); sc.position.set(0, 0.175, -0.08); shown.add(sc); }
       shown.rotation.y = item.id === 'armour' ? 2.7 : item.id === 'molotov' ? 0 : 1.3;
       shown.scale.setScalar({ sniper: 0.32, rifle: 0.45, armour: 0.45 }[item.id] || 0.8);

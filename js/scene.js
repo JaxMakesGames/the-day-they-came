@@ -10,29 +10,33 @@ export function createScene() {
   sun.position.set(20, 30, 10);
   scene.add(sun);
 
-  // Ground mesh uses the same height function as collision
-  const geo = new THREE.PlaneGeometry(100, 160, 140, 224);
-  geo.rotateX(-Math.PI / 2);
-  const p = geo.attributes.position, colors = [], c = new THREE.Color();
+  // Ground in tiles that use the same height function as collision. Off-screen tiles are not drawn.
+  const ground = new THREE.MeshLambertMaterial({ vertexColors: true }), c = new THREE.Color();
   const green = new THREE.Color(0x3fff70), red = new THREE.Color(0xff4030);
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), z = p.getZ(i), h = terrain(x, z);
-    p.setY(i, h);
-    c.set(x > 24 ? 0x8f7c55 : h < -0.3 ? 0x6b5232 : h > 1 ? 0x6f7a45 : x < -10 ? 0xa49360 : 0xcfb67e);
-    c.multiplyScalar(0.93 + 0.07 * Math.sin(x * 3.1) * Math.sin(z * 2.3)); // grain
-    for (const [team, tint] of [['gorillas', green], ['baboons', red]]) // base lighting, baked in
-      c.lerp(tint, 0.55 * Math.max(0, 1 - Math.hypot(x - BASES[team].x, z - BASES[team].z) / 16));
-    c.multiplyScalar(h < -0.3 ? 0.6 : 0.78);
-    colors.push(c.r, c.g, c.b);
+  for (let tx = -200; tx < 40; tx += 40) for (let tz = -120; tz < 120; tz += 40) {
+    const detail = tx >= -40 && tz >= -80 && tz < 80 ? 56 : 28;
+    const geo = new THREE.PlaneGeometry(40, 40, detail, detail);
+    geo.rotateX(-Math.PI / 2); geo.translate(tx + 20, 0, tz + 20);
+    const p = geo.attributes.position, colors = [];
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i), h = terrain(x, z);
+      p.setY(i, h);
+      c.set(x > 24 ? 0x8f7c55 : h < -0.3 ? 0x6b5232 : h > 1 ? 0x6f7a45 : x < -10 ? 0xa49360 : 0xcfb67e);
+      c.multiplyScalar(0.93 + 0.07 * Math.sin(x * 3.1) * Math.sin(z * 2.3));
+      for (const [team, tint] of [['gorillas', green], ['baboons', red]]) c.lerp(tint, 0.55 * Math.max(0, 1 - Math.hypot(x - BASES[team].x, z - BASES[team].z) / 16));
+      c.multiplyScalar(h < -0.3 ? 0.6 : 0.78);
+      colors.push(c.r, c.g, c.b);
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    scene.add(new THREE.Mesh(geo, ground));
   }
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geo.computeVertexNormals();
   // cloudy sky and soft contact shadows
   const paint = document.createElement('canvas'); paint.width = 512; paint.height = 256;
   const g = paint.getContext('2d'); g.fillStyle = '#242d3a'; g.fillRect(0, 0, 512, 256);
   for (let i = 0; i < 260; i++) { g.fillStyle = i % 3 ? 'rgba(12,16,24,0.16)' : 'rgba(110,122,142,0.09)'; g.beginPath(); g.ellipse((i * 97) % 512, (i * 41) % 150, 20 + i % 50, 6 + i % 13, 0, 0, 7); g.fill(); }
   const clouds = new THREE.CanvasTexture(paint); clouds.colorSpace = THREE.SRGBColorSpace;
-  scene.add(new THREE.Mesh(new THREE.SphereGeometry(180, 24, 12), new THREE.MeshBasicMaterial({ map: clouds, side: THREE.BackSide, fog: false })));
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(520, 24, 12), new THREE.MeshBasicMaterial({ map: clouds, side: THREE.BackSide, fog: false })));
   const blot = new THREE.CircleGeometry(0.75, 16); blot.rotateX(-Math.PI / 2);
   const grounded = boxes.filter(b => b.color !== null && Math.abs(b.y - terrain(b.x, b.z)) < 0.05);
   const shade = new THREE.InstancedMesh(blot, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }), grounded.length);
@@ -41,7 +45,6 @@ export function createScene() {
   scene.add(shade);
   const sky = scene.children.find(c => c.isHemisphereLight);
   let flash = 8;
-  scene.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })));
 
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(200, 300), new THREE.MeshLambertMaterial({ color: 0x2f6678 }));
   sea.rotation.x = -Math.PI / 2;
@@ -81,7 +84,8 @@ export function createScene() {
     const a = Math.random() * Math.PI * 2;
     far.position.set(Math.cos(a) * 150, 8, Math.sin(a) * 150); boom = 0.6;
   }
-  function update(time) {
+  function update(time, at) {
+    if (at) scene.fog.far = 130 + Math.max(0, at.y - 4) * 7; // see further from the air
     boom = Math.max(0, boom - Math.min(0.1, (time - last) / 1000)); last = time;
     far.visible = boom > 0; far.material.opacity = boom;
     const t = time / 1000;

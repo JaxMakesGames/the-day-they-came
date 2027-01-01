@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { step, floorAt, touching, terrain, pushOut, handOutside } from './world.js';
+import { step, floorAt, touching, terrain, pushOut, handOutside, BOUNDS } from './world.js';
 import { play } from './sfx.js';
 
 export function createControls(renderer, scene, settings) {
   const rig = new THREE.Group();
-  const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 250);
+  const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 700);
   rig.add(camera);
   scene.add(rig);
   const pos = { x: 0, y: 0, z: 0, vy: 0, grounded: true };
@@ -28,7 +28,7 @@ export function createControls(renderer, scene, settings) {
     momentum.x = momentum.z = 0; recentre = 3;
     for (const h of hands) h.prev = null;
   }
-  const jump = () => { if (active && pos.grounded) { pos.vy = 6.5; pos.grounded = false; play('jump'); } };
+  const jump = () => { if (!seat && active && pos.grounded) { pos.vy = 6.5; pos.grounded = false; play('jump'); } };
   addEventListener('keydown', (e) => { keys.add(e.code); if (e.code === 'Space') { e.preventDefault(); jump(); } });
   addEventListener('keyup', (e) => keys.delete(e.code));
   addEventListener('blur', () => { keys.clear(); mouseDown = false; });
@@ -45,6 +45,34 @@ export function createControls(renderer, scene, settings) {
   // rotate a headset-space vector into the world
   const turn = (x, z) => [x * Math.cos(yaw) + z * Math.sin(yaw), -x * Math.sin(yaw) + z * Math.cos(yaw)];
 
+  let seat = null, seatHead = null;
+  // Sitting in a vehicle: look around to steer; the view is carried with the vehicle
+  function drive(dt) {
+    const vr = renderer.xr.isPresenting, head = camera.position;
+    const look = vr ? new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ') : { y: 0, x: pitch };
+    const out = { fire: false, exit: false, menu: false, throttle: 0 };
+    if (!vr) {
+      const down = (a) => (keys.has(a) ? 1 : 0);
+      yaw += (down('KeyA') - down('KeyD')) * 1.4 * dt;
+      out.throttle = down('KeyW') - down('KeyS');
+      out.fire = edge('vfire', keys.has('Space')); out.exit = edge('vexit', keys.has('KeyE'));
+    } else for (const h of hands) {
+      const pad = h.source?.gamepad; h.prev = null;
+      if (!pad) continue;
+      if (h.side > 0) { const y = pad.axes[3] || 0; out.throttle = Math.abs(y) > 0.15 ? -y : 0; out.fire = edge('vfire', !!pad.buttons[0]?.pressed); out.exit = edge('a', !!pad.buttons[4]?.pressed); }
+      out.menu = edge('menu', !!pad.buttons[5]?.pressed) || out.menu;
+      h.local.set(head.x + h.side * 0.18, head.y - 0.45, head.z - 0.45);
+    }
+    if (!vr) for (const h of hands) h.local.set(h.side * 0.2, 1.2, -0.5);
+    out.look = { yaw: yaw + look.y + Math.PI, pitch: look.x };
+    if (!vr) camera.position.set(0, 1.6, 0), camera.rotation.set(pitch, 0, 0, 'YXZ'), seatHead = null;
+    else seatHead ||= camera.position.clone();
+    const hx = vr ? seatHead.x : 0, hy = vr ? seatHead.y : 1.6, hz = vr ? seatHead.z : 0;
+    rig.rotation.y = yaw;
+    rig.position.set(seat.x - hx * Math.cos(yaw) - hz * Math.sin(yaw), seat.y - hy, seat.z + hx * Math.sin(yaw) - hz * Math.cos(yaw));
+    rig.updateMatrixWorld(true);
+    return out;
+  }
   function update(dt, playing) {
     active = playing;
     const vr = renderer.xr.isPresenting, head = camera.position;
@@ -60,8 +88,8 @@ export function createControls(renderer, scene, settings) {
     // The body is wherever your head is. The camera is never dragged back to an old spot.
     if (vr && !recentre) {
       const [hx, hz] = turn(head.x, head.z);
-      pos.x = Math.max(-42, Math.min(31, rig.position.x + hx));
-      pos.z = Math.max(-70, Math.min(70, rig.position.z + hz));
+      pos.x = Math.max(BOUNDS.x0, Math.min(BOUNDS.x1, rig.position.x + hx));
+      pos.z = Math.max(-BOUNDS.z, Math.min(BOUNDS.z, rig.position.z + hz));
       if (playing) { // physically walking into something solid: push back just far enough
         const rx = rig.position.x + hx, rz = rig.position.z + hz;
         if (terrain(pos.x, pos.z) - pos.y > 0.7) { pos.x = safe.x; pos.z = safe.z; }
@@ -180,6 +208,6 @@ export function createControls(renderer, scene, settings) {
     rig.updateMatrixWorld(true);
     return input;
   }
-  return { rig, camera, pos, hands, spawn, update, tracked: () => hands.filter((h) => h.source?.gamepad && h.grip.visible).length,
+  return { rig, camera, pos, hands, spawn, update, drive, sit: (at) => { if (at && !seat) seatHead = null; if (!at && seat) recentre = 3; seat = at; }, tracked: () => hands.filter((h) => h.source?.gamepad && h.grip.visible).length,
     level: () => { pitch = 0; keys.clear(); mouseDown = false; recentre = 3; } };
 }
