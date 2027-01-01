@@ -1,4 +1,4 @@
-# The Day They Came: WORLD EXPANSION & ATMOSPHERE (to play on Quest, see PLAY-ON-QUEST.md
+# The Day They Came: FOUR-TEAM EXPANSION: Gorillas, Baboons, Sprigs and Apes, free for all (to play on Quest, see PLAY-ON-QUEST.md
 
 ## Controls
 Desktop: WASD move, mouse look (or arrow keys), Shift run, Space jump, Esc menu.
