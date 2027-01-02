@@ -84,6 +84,17 @@ const SOUNDS = {
   shatter: (v) => { noise(5000, 0.25, 0.5 * v); tone(2200, 900, 0.15, 0.2 * v); noise(600, 0.7, 0.5 * v, 0.05); },
   fire: (v) => { noise(900, 0.4, 0.22 * v); noise(3000, 0.03, 0.3 * v, 0.1); noise(2200, 0.02, 0.25 * v, 0.27); },
   launch: (v) => { noise(900, 0.35, 0.8 * v); tone(140, 60, 0.3, 0.4 * v); }, siren: (v) => { tone(900, 500, 0.7, 0.25 * v); tone(900, 500, 0.7, 0.25 * v, 0.8); },
+  beep: () => tone(880, 880, 0.09, 0.2), go: () => tone(1320, 1320, 0.5, 0.25),
+  shiphorn: (v) => { tone(82, 80, 2.4, 0.28 * v, 0, 'sawtooth'); tone(104, 101, 2.4, 0.18 * v, 0.05, 'sawtooth'); },
+  ramp: (v) => { noise(900, 0.5, 0.7 * v); tone(90, 40, 0.4, 0.4 * v); noise(2600, 0.7, 0.3 * v, 0.25); },
+  // the dead: each kind has its own voice
+  walker: (v) => { tone(120, 78, 1.1, 0.22 * v, 0, 'sawtooth'); noise(420, 0.9, 0.18 * v, 0.1); },
+  runner: (v) => { tone(520, 900, 0.22, 0.14 * v, 0, 'sawtooth'); tone(880, 380, 0.4, 0.16 * v, 0.2, 'sawtooth'); noise(2600, 0.35, 0.14 * v, 0.1); },
+  brute: (v) => { tone(72, 40, 1.4, 0.5 * v, 0, 'sawtooth'); noise(220, 1.3, 0.6 * v); },
+  crawler: (v) => { for (let i = 0; i < 6; i++) noise(3200, 0.04, 0.2 * v, i * 0.07); tone(300, 210, 0.5, 0.08 * v, 0.1, 'square'); },
+  armoured: (v) => { tone(95, 70, 0.9, 0.24 * v, 0, 'square'); tone(1400, 900, 0.08, 0.1 * v, 0.2); noise(5000, 0.12, 0.18 * v, 0.2); },
+  swipe: (v) => { noise(1500, 0.18, 0.45 * v); tone(160, 90, 0.2, 0.2 * v); },
+  splat: (v) => { noise(700, 0.22, 0.45 * v); tone(130, 60, 0.18, 0.2 * v); },
   win: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.3, 0.3, i * 0.18)), lose: () => [392, 330, 262, 196].forEach((f, i) => tone(f, f, 0.35, 0.3, i * 0.22))
 };
 // ---- wind: a low bed, slow gusts and a thin whistle that comes and goes ----
@@ -176,3 +187,20 @@ export function play(name, volume = 1, at = null) {
   SOUNDS[name](Math.min(1, volume));
   dest = out;
 }
+
+// ---- the beds of sound for the special maps: sea, ship and landing boat engines ----
+let beds;
+export function modeAmbience(sea, ship, engine) {
+  if (!ctx) return;
+  if (!beds) {
+    if (!sea && !ship && !engine) return;
+    const surf = loop('lowpass', 520, 0.5, 0); wobble(surf.f.frequency, 0.13, 240);
+    const hum = loop('lowpass', 95, 9, 0), motor = loop('bandpass', 140, 5, 0); wobble(motor.f.frequency, 23, 45);
+    beds = { surf, hum, motor };
+  }
+  beds.surf.g.gain.setTargetAtTime(sea * 0.16, ctx.currentTime, 0.5);
+  beds.hum.g.gain.setTargetAtTime(ship * 0.5, ctx.currentTime, 0.5);
+  beds.motor.g.gain.setTargetAtTime(engine * 0.5, ctx.currentTime, 0.3);
+}
+// for the music, which plays through the same volume control
+export const audio = () => (ctx && level ? { ctx, out, noise: noiseBuffer } : null);

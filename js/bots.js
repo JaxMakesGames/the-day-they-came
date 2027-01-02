@@ -1,12 +1,16 @@
 // The four-team battle: Capture the Flag, Kills and Last Tower Standing.
 // No graphics, so matches can be simulated here and run by the multiplayer server.
 import { createFleet, updateVehicles, enter, leave, fire, restock, damage } from './vehicles.js';
-import { BOUNDS, boxesNear, terrain, floorAt, step, touching, STATUES } from './world.js';
+import { boundsAt, boxesNear, terrain, floorAt, step, touching, STATUES } from './world.js';
 import { TEAMS, TEAM, PER_TEAM, local } from './teams.js';
+import { ddayRules } from './dday.js';
+import { zombieRules } from './zombie.js';
+export const SPECIAL = { DDAY: ddayRules, ZOMBIE: zombieRules };
 export const TARGET = 100, CAPTURES = 5;
 export const STATUE_HP = 24000, COUNTDOWN = 10, MAX_TEAM = 25;
 // the guns people carry (bots use the weaker set below)
-export const ARMS = { pistol: { damage: 20, gap: 0.35, range: 60 }, rifle: { damage: 12, gap: 0.1, range: 60 }, sniper: { damage: 999, gap: 6, range: 150 } };
+export const ARMS = { pistol: { damage: 20, gap: 0.35, range: 60 }, rifle: { damage: 12, gap: 0.1, range: 60 }, sniper: { damage: 999, gap: 6, range: 150 },
+  mounted: { damage: 18, gap: 0.14, range: 100 } }; // the D-Day bunker guns
 // no alliances: everyone who is not on your own team is an enemy
 const LANES = [-36, -24, -12, 0, 12, 24, 36]; // how far to the side of the straight route each bot likes to go
 const each = (value) => Object.fromEntries(TEAMS.map((t) => [t, value()]));
@@ -34,6 +38,8 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
     winner: null, over: 0, events: [], units: [], fires: [], projectiles: [], nextThrow: each(() => 0), clock: 0,
     escorts: each(() => ({ of: null, list: [] })) };
   let nextId = 0;
+  const rules = SPECIAL[mode];
+  m.side = (t) => t; // who is on whose side: every team for itself, except in the two special modes
   const ROLES = ['attack', 'defend', 'patrol', 'support', 'attack', 'defend', 'support', 'patrol'];
   function makeUnit(side, human) {
     const enemies = TEAMS.filter((t) => t !== side), used = new Set(m.units.filter((u) => u.team === side).map((u) => u.slot));
@@ -43,8 +49,8 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
     m.units.push(u);
     return u;
   }
-  for (const side of TEAMS) for (let i = 0; i < (options.bots ?? PER_TEAM); i++) makeUnit(side, false);
-  if (!options.bots && options.bots !== 0) {
+  for (const side of TEAMS) for (let i = 0; i < (options.bots ?? (rules ? rules.bots : PER_TEAM)); i++) makeUnit(side, false);
+  if (!rules && !options.bots && options.bots !== 0) {
     m.player = m.units.find((u) => u.team === team);
     Object.assign(m.player, { isPlayer: true, human: true });
   }
@@ -119,7 +125,7 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
     for (const t of TEAMS) if (dist(m.statues[t], at) < radius + 3.5 && at.y - m.statues[t].y < 14) m.hurtStatue(m.statues[t], statueDamage, by);
   };
   m.hurt = (u, amount, by) => {
-    if (u.dead || u.safe > 0 || m.over || u.vehicle || u.team === by.team) return false;
+    if (u.dead || u.safe > 0 || m.over || u.vehicle || m.side(u.team) === m.side(by.team)) return false;
     const used = Math.min(u.shield, amount);
     u.shield -= used; u.hp -= amount - used;
     if (u.human) m.events.push({ type: 'hurt', unit: u });
@@ -131,12 +137,14 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
       if (next) { next.role = 'attack'; u.role = 'patrol'; }
     }
     m.events.push({ type: 'kill', victim: u, by });
-    if (by.team && ++m.score[by.team] >= TARGET && m.mode === 'KILLS') win(by.team);
+    m.died?.(u, by);
+    if (by.team in m.score && ++m.score[by.team] >= TARGET && m.mode === 'KILLS') win(by.team);
     return true;
   };
   // Molotov game effect: a short-lived damage circle that stays inside the map
   m.addFire = (x, y, z, by) => {
-    if (x < BOUNDS.x0 || x > BOUNDS.x1 || Math.abs(z) > BOUNDS.z) return false;
+    const edge = boundsAt(x);
+    if (x < edge.x0 || x > edge.x1 || z < edge.z0 || z > edge.z1) return false;
     m.fires.push({ x, y, z, t: 8, tick: 0, radius: 3.5, by });
     if (m.fires.length > 6) { // drop a bot's fire before the player's
       const i = m.fires.findIndex((f) => !f.by.human);
@@ -155,13 +163,13 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
     m.fires = m.fires.filter((f) => f.t > 0);
   }
   // grenades and Molotovs: limited, with a wait per bot and per team
-  const mateNear = (team, at) => m.units.some((o) => o.team === team && !o.dead && dist(o, at) < 6);
+  const mateNear = (team, at) => m.units.some((o) => m.side(o.team) === m.side(team) && !o.dead && dist(o, at) < 6);
   function tryThrow(u) {
     const t = u.target;
     if (!(u.nades || u.mollies) || !u.sees || !t || t.dead || m.carrying(u) || m.time < u.throwAt || m.time < m.nextThrow[u.team]) return;
     const d = dist(u, t);
     if (d < 7 || d > 20 || mateNear(u.team, t)) return;
-    const crowd = m.units.filter((o) => o.team !== u.team && !o.dead && dist(o, t) < 5).length;
+    const crowd = m.units.filter((o) => m.side(o.team) !== m.side(u.team) && !o.dead && dist(o, t) < 5).length;
     if (crowd < 2 && !m.carrying(t) && rnd() > 0.2) { u.throwAt = m.time + 3; return; } // not worth it
     const kind = u.mollies && (!u.nades || crowd > 1) ? 'molotov' : 'grenade';
     u.throwing = { kind, t: 0.6, to: { x: t.x, y: t.y, z: t.z } };
@@ -185,7 +193,7 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
     const floor = floorAt(p.x, p.z, p.y - 0.1) + 0.12;
     if (p.kind === 'molotov') {
       if (p.y > floor && p.life > 0 && !touching(p.x, p.y, p.z)) return;
-      if (p.x < 28) m.addFire(p.x, floorAt(p.x, p.z, p.y), p.z, p.by);
+      if (p.x < 28 || p.x > 600) m.addFire(p.x, floorAt(p.x, p.z, p.y), p.z, p.by);
       m.events.push({ type: 'molotov', x: p.x, y: p.y, z: p.z });
     } else {
       if (p.y < floor) { p.y = floor; p.vx *= 0.5; p.vz *= 0.5; p.vy = 0; }
@@ -213,14 +221,14 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
   // a shot from a person's gun: from and dir are plain {x,y,z}. Returns the end of the tracer.
   m.shoot = (u, from, dir, kind) => {
     const gun = ARMS[kind];
-    if (!gun || u.dead || m.over) return null;
+    if (!gun || u.dead || m.over || m.noFire) return null;
     const along = (x, y, z) => { // distance along the ray, and how far the ray passes from the point
       const dx = x - from.x, dy = y - from.y, dz = z - from.z, t = dx * dir.x + dy * dir.y + dz * dir.z;
       return [t, Math.hypot(dx - dir.x * t, dy - dir.y * t, dz - dir.z * t)];
     };
     let best = null, range = gun.range, vehicle = null, statue = null;
     for (const o of m.units) {
-      if (o.dead || o.team === u.team) continue;
+      if (o.dead || m.side(o.team) === m.side(u.team)) continue;
       const [t, off] = along(o.x, o.y + 0.95, o.z);
       if (t > 0 && t < range && off < 0.65) { best = o; range = t; }
     }
@@ -242,7 +250,9 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
     if (vehicle) damage(m, vehicle, Math.min(30, gun.damage), u);
     if (statue) m.hurtStatue(statue, Math.min(250, gun.damage), u);
     if (best) m.hurt(best, gun.damage, u);
-    const end = best || vehicle || statue ? range : Math.min(40, gun.range);
+    const other = m.rayHit?.(u, from, dir, kind, best ? range : gun.range); // zombies
+    if (other) { range = other; best = vehicle = statue = null; }
+    const end = best || vehicle || statue || other ? range : Math.min(40, gun.range);
     const to = { x: from.x + dir.x * end, y: from.y + dir.y * end, z: from.z + dir.z * end };
     m.events.push({ type: 'gunshot', by: u, kind, from, to });
     return to;
@@ -379,6 +389,10 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
       u.last = { x: u.x, z: u.z }; u.checkAt = m.time + 2;
     }
     if (m.mode === 'FLAG' && (u.role === 'attack' || u.role === 'support')) m.pickUp(u);
+  }
+  if (rules) { // D-Day and Zombie Apocalypse have their own flow; they reuse the fighting above
+    rules(m, { rnd, options, team, makeUnit, fly, burn, tryThrow, windUp, dist, canSee, muzzle, say, MAX_TEAM });
+    return m;
   }
   m.time = 0;
   m.update = (dt) => {

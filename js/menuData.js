@@ -2,9 +2,21 @@
 // A button is [id, text, colour, extra]; extra = { col, row, width } places it on a grid.
 import { TEAMS, TEAM } from './teams.js';
 export const defaults = { mode: 'FLAG', sound: 70, turn: 'SNAP', speed: 'NORMAL', arms: 'ON', weather: 'FULL', name: '' };
-const options = { mode: ['FLAG', 'KILLS', 'TOWER'], sound: [0, 35, 70, 100], turn: ['SNAP', 'SMOOTH'], speed: ['SLOW', 'NORMAL', 'FAST'], arms: ['ON', 'OFF'], weather: ['FULL', 'OFF'] };
-export const MODES = { FLAG: 'CAPTURE THE FLAG', KILLS: '100 KILLS', TOWER: 'LAST TOWER STANDING' };
-export const MAPS = { WARZONE: 'THE WAR ZONE' }; // there is one map so far
+const options = { mode: ['FLAG', 'KILLS', 'TOWER', 'DDAY', 'ZOMBIE'], sound: [0, 35, 70, 100], turn: ['SNAP', 'SMOOTH'], speed: ['SLOW', 'NORMAL', 'FAST'], arms: ['ON', 'OFF'], weather: ['FULL', 'OFF'] };
+export const MODES = { FLAG: 'CAPTURE THE FLAG', KILLS: '100 KILLS', TOWER: 'LAST TOWER STANDING', DDAY: 'D-DAY', ZOMBIE: 'ZOMBIE APOCALYPSE' };
+export const special = (mode) => mode === 'DDAY' || mode === 'ZOMBIE';
+// the two modes with their own map get a picture and a description before you pick them
+export const INFO = {
+  DDAY: { image: 'img/dday.jpg', loading: 'Crossing the channel…', lines: [
+    'Alliances: GORILLAS + BABOONS against SPRIGS + APES.', 'Four rounds. Each alliance attacks twice.',
+    '60 seconds on the transport ship, then landing boats.', 'Win by leaving no enemy standing. No respawns.', 'If the clock runs out, the beach has held.'] },
+  ZOMBIE: { image: 'img/zombie.jpg', loading: 'Entering the dead city…', lines: [
+    'All four teams together. No friendly fire.', 'Endless rounds that get harder for ever.',
+    'Walkers, runners, brutes, crawlers, armoured.', 'Buy ammunition in the safe zone.', 'The fallen return when the round is survived.'] }
+};
+const clockText = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+export const MAPS = { WARZONE: 'THE WAR ZONE' }; // the classic map; D-Day and Zombie Apocalypse bring their own
+const mapName = (mode, map) => mode === 'DDAY' ? 'THE BEACH' : mode === 'ZOMBIE' ? 'THE DEAD CITY' : MAPS[map];
 const LIMITS = [2, 4, 8, 10, 16, 20, 30, 40], BOTS = [0, 4, 8, 12, 15];
 const teamName = (t) => t ? TEAM[t].name : 'NOT CHOSEN';
 const cycle = (list, value) => list[(list.indexOf(value) + 1) % list.length];
@@ -16,7 +28,33 @@ const BACK = (to) => [to, 'BACK'];
 
 export function view(state) {
   const { screen, team, settings: s, inVR } = state, mp = state.mp || newMultiplayer();
-  if (screen === 'teams') return { title: 'CHOOSE TEAM', lines: ['Four teams, no alliances. Everyone else is the enemy.'], buttons: [
+  if (screen === 'modes') return { title: 'CHOOSE GAME MODE', buttons: [
+    ...options.mode.map((id) => ['pickMode:' + id, MODES[id] + (s.mode === id ? '  ✓' : ''), special(id) ? '#8a5a1e' : '#37505e']), BACK('home')] };
+  if (screen === 'modeinfo') return { title: MODES[state.info], image: INFO[state.info].image, lines: INFO[state.info].lines,
+    buttons: [['useMode:' + state.info, 'SELECT THIS MODE', '#b8892f'], ['modes', 'BACK']] };
+  if (screen === 'loading') return { title: MODES[s.mode], image: INFO[s.mode]?.image, lines: [INFO[s.mode]?.loading || 'Loading…'], buttons: [] };
+  if (screen === 'ddayRound') {
+    const r = state.results;
+    return { title: `ROUND ${r.r} OF 4`, width: 2.1, lines: [`${r.winnerName} WIN THE ROUND`, `ROUNDS WON:  Gorillas + Baboons ${r.wins.A}   ·   Sprigs + Apes ${r.wins.B}`,
+      ...r.teams.map(([t, c]) => `${TEAM[t].name}:  ${c.left} standing   ${c.kills} eliminations`), `Bots:  ${r.bots.left} standing   ${r.bots.kills} eliminations`,
+      ...r.players.slice(0, 3).map(([name, t, kills, up]) => `${name} (${TEAM[t].name}):  ${kills} eliminations${up ? '' : ', fell'}`), r.note],
+    buttons: [['watch', 'CONTINUE', '#b8892f'], ...(state.online ? [['mpLeave', 'LEAVE SERVER', '#b33a2c']] : [])] };
+  }
+  if (screen === 'ddayFinal') {
+    const r = state.results;
+    return { title: r.title, width: 2.1, lines: [r.winnerName, `ROUNDS WON:  Gorillas + Baboons ${r.wins.A}   ·   Sprigs + Apes ${r.wins.B}`,
+      `ELIMINATIONS:  Gorillas + Baboons ${r.kills.A}   ·   Sprigs + Apes ${r.kills.B}`, 'PLAYER:  eliminations / times fallen',
+      ...r.players.slice(0, 6).map(([name, t, , , kills, fell]) => `${name} (${TEAM[t].name}):  ${kills} / ${fell}`), ...(r.note ? [r.note] : [])],
+    buttons: [['again', 'PLAY AGAIN', '#b8892f'], [state.online ? 'mpLeave' : 'home', 'RETURN TO MENU']] };
+  }
+  if (screen === 'zResults') {
+    const r = state.results;
+    return { title: 'THE CITY HAS FALLEN', width: 2.1, lines: [`HIGHEST ROUND: ${r.round}    DEFEATED: ${r.kills}    SURVIVED: ${clockText(r.time)}`,
+      'PLAYER:  zombies / times down / rounds survived', ...r.stats.slice(0, 7).map(([name, t, kills, downs, rounds]) => `${name} (${TEAM[t].name}):  ${kills} / ${downs} / ${rounds}`),
+      ...(r.helpers ? [`Other survivors:  ${r.helpers} zombies`] : []), `BEST SURVIVAL:  round ${r.best.round}, ${r.best.kills} zombies, ${clockText(r.best.time)}`, ...(r.note ? [r.note] : [])],
+    buttons: [['again', 'PLAY AGAIN', '#b8892f'], [state.online ? 'mpLeave' : 'home', 'RETURN TO MENU']] };
+  }
+  if (screen === 'teams') return { title: 'CHOOSE TEAM', lines: [s.mode === 'DDAY' ? 'D-Day: Gorillas with Baboons, Sprigs with Apes.' : s.mode === 'ZOMBIE' ? 'All four teams fight the dead together.' : 'Four teams, no alliances. Everyone else is the enemy.'], buttons: [
     ...TEAMS.map((t) => [t, `${TEAM[t].name}  (${TEAM[t].side})`, TEAM[t].css]), BACK('home')] };
   if (screen === 'settings') return { title: 'SETTINGS', buttons: [
     ['sound', `SOUND: ${s.sound}%`], ['turn', `VR TURNING: ${s.turn}`], ['speed', `MOVE SPEED: ${s.speed}`],
@@ -40,13 +78,13 @@ export function view(state) {
     const list = mp.servers || [], per = 3, page = Math.min(mp.page, Math.max(0, Math.ceil(list.length / per) - 1));
     const rows = list.slice(page * per, page * per + per);
     return { title: 'PUBLIC SERVERS', width: 2.1, lines: [mp.status || (list.length ? 'Choose a server to join.' : 'No servers listed yet.'),
-      ...rows.flatMap((r) => [`${r.name}:  ${r.players}/${r.limit} players   ${MAPS[r.map]}   ${MODES[r.mode]}`,
+      ...rows.flatMap((r) => [`${r.name}:  ${r.players}/${r.limit} players   ${mapName(r.mode, r.map)}   ${MODES[r.mode]}`,
         'Free places  ' + TEAMS.map((t) => `${TEAM[t].name} ${r.free[t] || 'FULL'}`).join('   ')])],
     buttons: [...rows.map((r) => ['join:' + r.id, r.players >= r.limit ? `${r.name}  (FULL)` : `JOIN ${r.name}`, r.players >= r.limit ? '#555555' : '#2a6f97', { width: 1.5 }]),
       ...(list.length > per ? [['mpPage', 'MORE SERVERS']] : []), ['mpRefresh', 'REFRESH'], BACK('mp')] };
   }
   if (screen === 'create') return { title: 'CREATE PRIVATE SERVER', lines: [mp.status || 'Friends join with the code you get.'], buttons: [
-    ['type:room', `NAME: ${mp.room || 'MY SERVER'}`], ['cMap', `MAP: ${MAPS[mp.create.map]}`], ['cMode', `MODE: ${MODES[mp.create.mode]}`],
+    ['type:room', `NAME: ${mp.room || 'MY SERVER'}`], ['cMap', `MAP: ${mapName(mp.create.mode, mp.create.map)}`], ['cMode', `MODE: ${MODES[mp.create.mode]}`],
     ['cLimit', `PLAYER LIMIT: ${mp.create.limit}`], ['cBots', mp.create.bots ? `BOTS FILL TEAMS TO: ${mp.create.bots}` : 'BOTS: NONE'], ['mpMake', 'CREATE AND GET CODE', '#b8892f'], BACK('mp')] };
   if (screen === 'keyboard') {
     const t = mp.typing;
@@ -59,7 +97,7 @@ export function view(state) {
     const l = mp.lobby;
     if (!l) return { title: 'LOBBY', lines: [mp.status || 'Joining…'], buttons: [['mpLeave', 'LEAVE']] };
     const names = (t) => { const list = l.players.filter((p) => p.team === t).map((p) => p.name); return list.length ? list.join(', ') : '-'; };
-    return { title: l.name, width: 2.1, lines: [`${MAPS[l.map]}   ${MODES[l.mode]}   ${l.players.length}/${l.limit} players`, ...(l.code ? [`ROOM CODE:  ${l.code}`] : []),
+    return { title: l.name, width: 2.1, lines: [`${mapName(l.mode, l.map)}   ${MODES[l.mode]}   ${l.players.length}/${l.limit} players`, ...(l.code ? [`ROOM CODE:  ${l.code}`] : []),
       ...TEAMS.map((t) => `${TEAM[t].name} ${l.count[t]}/${l.perTeam}:  ${names(t)}`), ...(names(null) === '-' ? [] : [`Choosing a team:  ${names(null)}`]), ...(mp.status ? [mp.status] : [])],
     buttons: [...TEAMS.map((t, i) => {
       const full = l.count[t] >= l.perTeam && l.you !== t;
@@ -68,7 +106,7 @@ export function view(state) {
   }
   const online = !!state.online;
   return { title: 'THE DAY THEY CAME', lines: [online ? `ONLINE: ${mp.lobby?.name || ''}${mp.lobby?.code ? '   CODE ' + mp.lobby.code : ''}` : 'Team: ' + teamName(team)], columns: 2, buttons: [
-    ['play', online ? 'BACK TO BATTLE' : 'PLAY', '#b8892f'], online ? ['mpLobby', 'LOBBY'] : ['mode', `MODE: ${MODES[s.mode]}`],
+    ['play', online ? 'BACK TO BATTLE' : 'PLAY', '#b8892f'], online ? ['mpLobby', 'LOBBY'] : ['modes', `MODE: ${MODES[s.mode]}`],
     online ? ['mpLeave', 'LEAVE SERVER', '#b33a2c'] : ['teams', 'CHOOSE TEAM'], online ? ['help', 'HOW TO PLAY'] : ['mpMenu', 'MULTIPLAYER', '#2a6f97'],
     ['daily', 'DAILY CHALLENGES'], ['settings', 'SETTINGS'], ...(online ? [] : [['help', 'HOW TO PLAY']]),
     ...(inVR ? [] : [['vr', 'ENTER VR', '#2a6f97']]), ['exit', 'EXIT']] };
@@ -80,6 +118,14 @@ export function press(state, id) {
   if (id in options) {
     const list = options[id];
     state.settings[id] = cycle(list, state.settings[id]);
+  } else if (id.startsWith('pickMode:')) {
+    const mode = id.slice(9);
+    if (special(mode)) { state.info = mode; state.screen = 'modeinfo'; return null; }
+    state.settings.mode = mode; state.screen = 'home';
+    return 'mode';
+  } else if (id.startsWith('useMode:')) {
+    state.settings.mode = id.slice(8); state.screen = 'home';
+    return 'mode';
   } else if (id === 'play') {
     if (state.online) return 'play';
     if (state.team) return 'play';

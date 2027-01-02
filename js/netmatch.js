@@ -4,6 +4,9 @@ import { TEAMS, local } from './teams.js';
 import { STATUES, terrain } from './world.js';
 import { WEAPONS } from './protocol.js';
 import { STATUE_HP } from './bots.js';
+import { ddayShared, TIMES } from './dday.js';
+import { zombieShared } from './zombie.js';
+import { seatAt } from './ddayMap.js';
 
 const each = (value) => Object.fromEntries(TEAMS.map((t) => [t, value(t)]));
 const turn = (a, b, k) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
@@ -16,7 +19,22 @@ export function createNetMatch({ mode, team, id, send }) {
     statues: each((t) => ({ team: t, x: STATUES[t].x, y: STATUES[t].y, z: STATUES[t].z, hp: STATUE_HP, max: STATUE_HP, out: false })),
     score: each(() => 0), caps: each(() => 0), fires: [], projectiles: [], bombs: [], events: [], clock: 0, countdown: 0, winner: null, over: 0, ready: false };
 
+  const dead = new Map(); // zombies by number
+  if (mode === 'DDAY') { ddayShared(m); m.ex = { p: 'wait', t: 0, r: 0, att: 'A', wins: { A: 0, B: 0 }, alive: {}, seats: {} }; }
+  if (mode === 'ZOMBIE') { zombieShared(m); m.zombies = []; m.ex = { p: 'wait', t: 0, r: 0, left: 0, kills: 0, time: 0, stats: [] }; }
   m.apply = (s) => {
+    if (s.x) m.ex = s.x;
+    if (s.z) {
+      m.zombies = s.z.map(([zid, type, x, y, z, dir, bits, hp]) => {
+        const to = { x: x / 20, y: y / 20, z: z / 20, dir: dir / 50 };
+        let o = dead.get(zid);
+        if (!o) dead.set(zid, (o = { id: zid, type, ...to }));
+        Object.assign(o, { to, swing: bits & 1 ? 0.3 : 0, hit: bits & 2 ? 0.1 : 0, dead: bits & 4 ? o.dead || 1.4 : 0, hp, max: 100 });
+        return o;
+      });
+      const here = new Set(m.zombies.map((z) => z.id));
+      for (const zid of dead.keys()) if (!here.has(zid)) dead.delete(zid);
+    }
     const [clock, countdown, winner, score, caps] = s.m;
     m.clock = clock / 10; m.countdown = countdown / 10; m.winner = winner; m.over = winner ? 1 : 0;
     TEAMS.forEach((t, i) => { m.score[t] = score[i]; m.caps[t] = caps[i]; Object.assign(m.statues[t], { hp: s.s[i][0], out: !!s.s[i][1] }); });
@@ -33,7 +51,7 @@ export function createNetMatch({ mode, team, id, send }) {
       const at = { x: x / 20, y: y / 20, z: z / 20, dir: dir / 50 };
       if (!u) { u = { id: uid, team: TEAMS[ti], isPlayer: false, ...at }; byId.set(uid, u); m.units.push(u); }
       seen.add(uid);
-      Object.assign(u, { name: m.names?.get(uid), human: !!(bits & 2), dead: bits & 1, out: !!(bits & 16), vehicle: m.vehicles[vi] || null });
+      Object.assign(u, { name: m.names?.get(uid), human: !!(bits & 2), dead: bits & 1, out: !!(bits & 16), aboard: !!(bits & 64), vehicle: m.vehicles[vi] || null });
       if (u.isPlayer) continue; // where you are is yours to say (except in a vehicle)
       Object.assign(u, { to: at, sees: !(bits & 4), throwing: bits & 8 ? { t: 0.3 } : null, reload: bits & 32 ? 1 : 0, weapon: WEAPONS[weapon] });
     }
@@ -80,6 +98,14 @@ export function createNetMatch({ mode, team, id, send }) {
     };
     for (const v of m.vehicles) glide(v, 'yaw');
     for (const u of m.units) if (!u.isPlayer) glide(u, 'dir');
+    for (const z of m.zombies || []) { glide(z, 'dir'); if (z.dead) z.dead = Math.max(0.01, z.dead - dt); }
+    if (m.ex) {
+      m.ex.t = Math.max(0, m.ex.t - dt); // count on smoothly between updates
+      if (mode === 'DDAY' && (m.ex.p === 'board' || m.ex.p === 'crossing')) for (const u of m.units) { // boats move the same everywhere
+        const s = m.ex.seats[u.id];
+        if (s && !u.out) { const at = seatAt(s[0], s[1], m.ex.p === 'board' ? 0 : 1 - m.ex.t / TIMES.crossing); Object.assign(u, { x: at.x, y: at.y, z: at.z, to: null }); }
+      }
+    }
     if (player.vehicle) { const v = player.vehicle; Object.assign(player, { x: v.x, y: v.y, z: v.z }); }
   };
   // ---- things you do, sent to the server ----
@@ -97,6 +123,7 @@ export function createNetMatch({ mode, team, id, send }) {
   let lastDrive = 0;
   m.drive = (input) => { if (m.clock - lastDrive > 0.06) { lastDrive = m.clock; send({ t: 'drive', throttle: input.throttle, yaw: input.yaw, pitch: input.pitch }); } };
   m.fireVehicle = (v, pitch) => { if (v.ammo < 1 || v.cool > 0) return false; send({ t: 'fire', pitch }); return true; };
+  m.again = () => send({ t: 'again' });
   m.restock = (inv, type, side, price) => { send({ t: 'restock', type }); return 'Asking the server…'; };
   m.hurt = () => false; m.addFire = () => false; m.blast = () => {};
   return m;

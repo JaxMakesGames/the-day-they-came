@@ -28,6 +28,14 @@ export function label(lines, width, height, size, background, order, onTop = tru
   if (onTop) return flat({ map }, order).make(new THREE.PlaneGeometry(width, height));
   return new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map }));
 }
+const pictures = new Map(); // kept, so a picture is only fetched once
+function picture(url) {
+  if (!pictures.has(url)) {
+    const map = new THREE.TextureLoader().load(url); map.colorSpace = THREE.SRGBColorSpace; map.userData.keep = true;
+    pictures.set(url, map);
+  }
+  return pictures.get(url);
+}
 export function createMenu(scene) {
   const group = new THREE.Group();
   scene.add(group);
@@ -65,16 +73,20 @@ export function createMenu(scene) {
     button('close', 'X CLOSE', '#b33a2c', 1.52, 0.72, 0.5); // a second one beside the title, at eye level
   }
   function draw(state) {
-    group.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
+    group.traverse((o) => { o.geometry?.dispose(); if (!o.material?.map?.userData.keep) o.material?.map?.dispose(); o.material?.dispose(); });
     group.clear();
     buttons = [];
     if (state.screen === 'shop') return drawShop(state);
     if (state.screen === 'open') return button('open', 'OPEN SHOP', '#b8892f', 0, 0, 1.1);
-    const { title, lines = [], buttons: list, columns = 1, width = 1.5 } = view(state);
+    const { title, lines = [], buttons: list, columns = 1, width = 1.5, image } = view(state);
     if (state.screen !== shown) { focus = -1; shown = state.screen; }
-    let y = state.screen === 'results' || state.screen === 'lobby' || state.screen === 'servers' ? 0.95 : 0.8;
+    let y = ['results', 'lobby', 'servers', 'modeinfo', 'ddayRound', 'ddayFinal', 'zResults'].includes(state.screen) ? 0.95 : 0.8;
     add(label([title], width, 0.22, 80, 'rgba(12,20,26,0.92)', 11), 0, y, 0);
     y -= 0.15;
+    if (image) {
+      add(flat({ map: picture(image) }, 11).make(new THREE.PlaneGeometry(1.1, 0.55)), 0, y - 0.275, 0);
+      y -= 0.58;
+    }
     if (lines.length) {
       const h = lines.length * 0.09 + 0.04;
       add(label(lines, width, h, 38, 'rgba(12,20,26,0.85)', 11), 0, y - h / 2, 0);

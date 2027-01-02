@@ -31,15 +31,17 @@ export function createWeather(scene, backdrop) {
   const wrap = (v, centre, size) => centre + ((((v - centre) % size) + size * 1.5) % size) - size / 2;
 
   // light = how much falls: 'OFF' turns rain and snow off, and VR always draws fewer drops
-  function update(clock, dt, eye, vr, detail = 'FULL') {
+  function update(clock, dt, eye, vr, detail = 'FULL', own = null) { // own: a fixed sky for a special mode
     time += dt;
-    const w = weatherAt(clock), day = daylight(clock);
+    const w = own ? { name: 'OWN', rain: own.rain, snow: own.snow, fog: 0, storm: own.storm, cloud: 0 } : weatherAt(clock), day = daylight(clock);
     // colour of the sky and the mist: night, through dusk, to an overcast noon
     if (day < 0.35) sky.copy(NIGHT).lerp(DUSK, day / 0.35); else sky.copy(DUSK).lerp(NOON, Math.min(1, (day - 0.35) / 0.5));
     sky.lerp(GREY, w.fog * 0.6 * (0.25 + day * 0.75));
     sky.multiplyScalar(1 - w.cloud * 0.35);
+    if (own) sky.copy(own.sky);
     scene.background.copy(sky); scene.fog.color.copy(sky);
-    backdrop.setLight({ hemi: 1.15 + day * 0.85 - w.cloud * 0.25, sun: 0.35 + day * 1.25 * (1 - w.cloud * 0.6), fog: 1 - 0.52 * w.fog,
+    if (own) backdrop.setLight({ hemi: own.hemi, sun: own.sun, fog: 1, storm: own.storm, dome: own.dome.isColor ? own.dome : dome.setScalar(own.dome) });
+    else backdrop.setLight({ hemi: 1.15 + day * 0.85 - w.cloud * 0.25, sun: 0.35 + day * 1.25 * (1 - w.cloud * 0.6), fog: 1 - 0.52 * w.fog,
       storm: w.storm, dome: dome.setScalar(0.34 + day * 0.84 - w.cloud * 0.18) });
 
     if ((checkAt -= dt) <= 0) { // no rain under a roof

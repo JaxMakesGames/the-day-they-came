@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { model, flagModel } from './models.js';
 import { createScope } from './scope.js';
 import { SPECIES } from './species.js';
-import { BOUNDS } from './world.js';
+import { boundsAt } from './world.js';
 import { TEAMS, TEAM, PER_TEAM } from './teams.js';
 const lambert = (color) => new THREE.MeshLambertMaterial({ color });
 
@@ -306,7 +306,8 @@ export function createArmy(scene) {
   function fire(fires) {
     let nf = 0, ns = 0;
     const put = (mesh, n, x, y, z, sx, sy) => {
-      dummy.position.set(Math.max(BOUNDS.x0, Math.min(BOUNDS.x1, x)), y, Math.max(-BOUNDS.z, Math.min(BOUNDS.z, z)));
+      const e = boundsAt(x);
+      dummy.position.set(Math.max(e.x0, Math.min(e.x1, x)), y, Math.max(e.z0, Math.min(e.z1, z)));
       dummy.scale.set(sx, sy, sx); dummy.updateMatrix(); mesh.setMatrixAt(n, dummy.matrix);
     };
     fires.forEach((f, i) => {

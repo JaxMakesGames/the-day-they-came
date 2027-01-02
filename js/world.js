@@ -28,9 +28,36 @@ const lookup = (grid, x, z) => grid[cellOf(x, X0, COLS) * ROWS + cellOf(z, Z0, R
 const boxGrid = [], segGrid = [], craterGrid = [];
 let indexed = 0;
 export function boxesNear(x, z) { // every box within 2 m of this spot (and a few more)
+  if (x > FAR) return zoneBoxes(x, z);
   while (indexed < boxes.length) { const b = boxes[indexed++]; addToGrid(boxGrid, b, b.x - b.w / 2 - 2, b.x + b.w / 2 + 2, b.z - b.d / 2 - 2, b.z + b.d / 2 + 2); }
   return lookup(boxGrid, x, z);
 }
+
+// ---- separate maps for other game modes ----
+// Each lives far to the east of the war zone with its own ground, walls and edges, so nothing has to be swapped:
+// one server can run every map at once.
+const FAR = 600;
+export const zones = [];
+const zoneAt = (x) => zones.find((q) => x >= q.bounds.x0 - 200 && x <= q.bounds.x1 + 200);
+export function addZone({ bounds, ground }) {
+  const zone = { bounds, ground, boxes: [], grid: new Map() };
+  zone.add = (x, z, w, h, d, color, solid = true, y = 0, more) => {
+    const b = { x, z, w, h, d, color, solid, y, ...more };
+    zone.boxes.push(b);
+    if (!solid) return b;
+    for (let i = Math.floor((x - w / 2 - 2) / CELL); i <= Math.floor((x + w / 2 + 2) / CELL); i++)
+      for (let j = Math.floor((z - d / 2 - 2) / CELL); j <= Math.floor((z + d / 2 + 2) / CELL); j++) {
+        const key = i * 4096 + j;
+        if (!zone.grid.has(key)) zone.grid.set(key, []);
+        zone.grid.get(key).push(b);
+      }
+    return b;
+  };
+  zones.push(zone);
+  return zone;
+}
+const zoneBoxes = (x, z) => zoneAt(x)?.grid.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL)) || NONE;
+export const boundsAt = (x) => (x > FAR && zoneAt(x)?.bounds) || { x0: BOUNDS.x0, x1: BOUNDS.x1, z0: -BOUNDS.z, z1: BOUNDS.z };
 
 const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -124,6 +151,7 @@ function dug(x, z) {
 }
 
 export function terrain(x, z) {
+  if (x > FAR) return zoneAt(x)?.ground(x, z) ?? 0;
   let trench = 0;
   if (Math.abs(z) < 48) for (const tx of [-22, -6]) trench = Math.max(trench, cut(Math.abs(x - tx), z) * (1 - smooth(44, 48, Math.abs(z))));
   if (x > -22 && x < -6) for (const tz of [-30, 0, 30]) trench = Math.max(trench, cut(Math.abs(z - tz), x + 14));
@@ -448,8 +476,9 @@ export function floorAt(x, z, y) {
   }
   return floor;
 }
-function blocked(x, z, y, dx, dz) {
-  if (x < BOUNDS.x0 || x > BOUNDS.x1 || Math.abs(z) > BOUNDS.z) return true;
+export function blocked(x, z, y, dx, dz) {
+  const edge = boundsAt(x - dx);
+  if (x < edge.x0 || x > edge.x1 || z < edge.z0 || z > edge.z1) return true;
   const len = Math.hypot(dx, dz) || 1;
   if (terrain(x + dx / len * 0.4, z + dz / len * 0.4) - y > 0.5) return true; // too steep
   return boxesNear(x, z).some(b => b.solid && Math.abs(x - b.x) < b.w / 2 + R && Math.abs(z - b.z) < b.d / 2 + R &&

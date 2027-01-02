@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { step, floorAt, touching, terrain, pushOut, handOutside, BOUNDS } from './world.js';
+import { step, floorAt, touching, terrain, pushOut, handOutside, boundsAt } from './world.js';
 import { play } from './sfx.js';
 
 export function createControls(renderer, scene, settings) {
@@ -88,8 +88,9 @@ export function createControls(renderer, scene, settings) {
     // The body is wherever your head is. The camera is never dragged back to an old spot.
     if (vr && !recentre) {
       const [hx, hz] = turn(head.x, head.z);
-      pos.x = Math.max(BOUNDS.x0, Math.min(BOUNDS.x1, rig.position.x + hx));
-      pos.z = Math.max(-BOUNDS.z, Math.min(BOUNDS.z, rig.position.z + hz));
+      const edge = boundsAt(pos.x);
+      pos.x = Math.max(edge.x0, Math.min(edge.x1, rig.position.x + hx));
+      pos.z = Math.max(edge.z0, Math.min(edge.z1, rig.position.z + hz));
       if (playing) { // physically walking into something solid: push back just far enough
         const rx = rig.position.x + hx, rz = rig.position.z + hz;
         if (terrain(pos.x, pos.z) - pos.y > 0.7) { pos.x = safe.x; pos.z = safe.z; }
