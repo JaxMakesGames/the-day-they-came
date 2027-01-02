@@ -5,14 +5,15 @@ import { TEAMS } from './teams.js';
 import { buildNav, walk } from './nav.js';
 import { CX, SAFE, CITY_SHOP, SPAWNS } from './cityMap.js';
 
-// hp, walking speed, damage, how far it reaches, body radius and height, coins for stopping one
+// hp, walking speed, damage, how far it reaches, body radius and height
 export const TYPES = [
-  { name: 'WALKER', hp: 40, speed: 1.6, damage: 12, reach: 1.4, r: 0.45, h: 1.8, coins: 15 },
-  { name: 'RUNNER', hp: 30, speed: 4.4, damage: 10, reach: 1.4, r: 0.4, h: 1.7, coins: 20 },
-  { name: 'BRUTE', hp: 300, speed: 1.5, damage: 32, reach: 2.1, r: 0.8, h: 2.7, coins: 80 },
-  { name: 'CRAWLER', hp: 24, speed: 2.7, damage: 8, reach: 1.3, r: 0.5, h: 0.75, coins: 15 },
-  { name: 'ARMOURED', hp: 150, speed: 1.9, damage: 20, reach: 1.5, r: 0.5, h: 1.9, coins: 50, armour: 0.45 }
+  { name: 'WALKER', hp: 40, speed: 1.6, damage: 12, reach: 1.4, r: 0.45, h: 1.8 },
+  { name: 'RUNNER', hp: 30, speed: 4.4, damage: 10, reach: 1.4, r: 0.4, h: 1.7 },
+  { name: 'BRUTE', hp: 300, speed: 1.5, damage: 32, reach: 2.1, r: 0.8, h: 2.7 },
+  { name: 'CRAWLER', hp: 24, speed: 2.7, damage: 8, reach: 1.3, r: 0.5, h: 0.75 },
+  { name: 'ARMOURED', hp: 150, speed: 1.9, damage: 20, reach: 1.5, r: 0.5, h: 1.9, armour: 0.45 }
 ];
+export const COINS_PER_ZOMBIE = 10; // normal coins, the same for every kind. No Camo Coins in this mode
 export const MOST = 40; // never more than this many on their feet at once, so headsets keep up
 export const tierOf = (r) => (r <= 5 ? 'EASY' : r <= 10 ? 'MEDIUM' : r <= 20 ? 'HARD' : r <= 30 ? 'VERY HARD' : r <= 50 ? 'EXTREME' : 'NIGHTMARE');
 // everything about a round follows from its number and how many people are playing
@@ -43,6 +44,17 @@ export const warmZombie = () => { nav(); };
 
 export function zombieRules(m, api) {
   const { rnd, options, team, makeUnit, fly, burn, canSee, say, dist, MAX_TEAM } = api;
+  // a knife finishes any of them, even the big ones
+  m.stabDead = (u, inReach) => {
+    let best = null, near = 1e9;
+    for (const z of m.zombies) {
+      if (z.dead) continue;
+      const d = inReach(z, TYPES[z.type].r);
+      if (d !== null && d < near) { best = z; near = d; }
+    }
+    if (best) damage(best, 1e6, u);
+    return !!best;
+  };
   const ex = m.ex = { p: 'wait', t: 0, r: 0, left: 0, kills: 0, time: 0, stats: [], last: null, best };
   zombieShared(m);
   m.vehicles = []; m.bombs = []; m.time = 0;
@@ -54,7 +66,7 @@ export function zombieRules(m, api) {
   m.spawn = (u) => {
     const a = u.id * 2.39, ring = 3 + (u.id % 5);
     const x = SAFE.x + Math.cos(a) * ring, z = Math.sin(a) * ring;
-    Object.assign(u, { x, z, y: 0, vy: 0, grounded: true, hp: 150, shield: u.human ? u.shield || 0 : 25, dead: 0, out: false, waiting: false, safe: 3, vehicle: null,
+    Object.assign(u, { x, z, y: 0, vy: 0, grounded: true, hp: 150, shield: u.human ? u.shield || 0 : 25, dead: 0, out: false, waiting: false, safe: 3, vehicle: null, knifing: 0, knifeAt: 0, stabUntil: 0, mgHits: 0,
       weapon: u.human ? u.weapon || null : 'rifle', rounds: 0, reload: 0, cool: rnd(), think: 0, target: null, sees: false, dir: a, side: 0, acc: 0 });
     if (ex.p === 'wave' || ex.p === 'over') Object.assign(u, { out: true, waiting: true, dead: 1e9, hp: 0 });
   };
@@ -68,7 +80,7 @@ export function zombieRules(m, api) {
     z.hit = 0.25; z.alert = true;
     if (z.hp > 0) return;
     z.dead = 1.4; ex.kills++; roundKills++;
-    if (by?.id !== undefined) { by.kills = (by.kills || 0) + 1; tell(by, 'zkill', { coins: t.coins }); }
+    if (by?.id !== undefined) { by.kills = (by.kills || 0) + 1; tell(by, 'zkill', { coins: COINS_PER_ZOMBIE }); }
   }
   // a person's bullet: the nearest body on the line, with extra for the head
   m.rayHit = (u, from, dir, kind, range) => {
@@ -176,6 +188,13 @@ export function zombieRules(m, api) {
     } else step(u, 0, 0, dt);
     if (!z) return;
     u.dir = Math.atan2(z.x - u.x, z.z - u.z);
+    // one that has got right up to them gets the knife
+    if (m.time >= u.knifeAt && dist(u, z) < 1.9 && Math.abs(z.y - u.y) < 1.4) {
+      u.knifeAt = m.time + 2.5; u.stabUntil = m.clock + 0.45;
+      damage(z, 1e6, u);
+      m.events.push({ type: 'knife', by: u, hit: true });
+      return;
+    }
     if (u.cool > 0 || u.reload > 0) return;
     u.cool = 0.8 + rnd() * 0.5;
     if (++u.rounds >= 24) { u.rounds = 0; u.reload = 2.2; }

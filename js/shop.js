@@ -13,12 +13,16 @@ export const ITEMS = [
   { id: 'sniperAmmo', name: 'SNIPER AMMO', price: 100, max: 6, note: '5 rounds' },
   { id: 'tankAmmo', name: 'TANK MOLOTOVS', price: 150, max: 1, note: 'refill to 5' },
   { id: 'planeBombs', name: 'JET BOMBS', price: 200, max: 1, note: 'refill to 3' }];
+// the dead city sells ammunition cheaply, and lets you carry more of it
+const CITY = { rifleAmmo: 30, pistolAmmo: 15, sniperAmmo: 40, grenade: 60, molotov: 90 };
+export const priceOf = (item, mode) => (mode === 'ZOMBIE' ? CITY[item.id] ?? item.price : item.price);
+export const mostOf = (item, mode) => (mode === 'ZOMBIE' && item.id.endsWith('Ammo') ? 10 : item.max);
 export const newInventory = () => ({ coins: 1500, owned: {}, off: {} });
 export function buy(inv, id) {
   const item = ITEMS.find((i) => i.id === id), have = inv.owned[id] || 0;
-  if (have >= item.max) return 'You already have the most allowed.';
-  if (inv.coins < item.price) return 'Not enough coins.';
-  inv.coins -= item.price;
+  if (have >= mostOf(item, inv.mode)) return 'You already have the most allowed.';
+  if (inv.coins < priceOf(item, inv.mode)) return 'Not enough coins.';
+  inv.coins -= priceOf(item, inv.mode);
   inv.owned[id] = have + 1;
   return 'Bought ' + item.name + '.';
 }

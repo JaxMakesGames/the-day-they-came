@@ -46,12 +46,13 @@ export function createNetMatch({ mode, team, id, send }) {
       Object.assign(v, { to: next, speed: speed / 10, dead: bits & 1, falling: !!(bits & 2), hit: bits & 4 ? 0.1 : 0, cool: cool / 10, hp, ammo });
     });
     const seen = new Set();
-    for (const [uid, ti, x, y, z, dir, bits, weapon, vi] of s.u) {
+    for (const [uid, ti, x, y, z, dir, bits, weapon, vi, camo] of s.u) {
       let u = byId.get(uid);
       const at = { x: x / 20, y: y / 20, z: z / 20, dir: dir / 50 };
       if (!u) { u = { id: uid, team: TEAMS[ti], isPlayer: false, ...at }; byId.set(uid, u); m.units.push(u); }
       seen.add(uid);
-      Object.assign(u, { name: m.names?.get(uid), human: !!(bits & 2), dead: bits & 1, out: !!(bits & 16), aboard: !!(bits & 64), vehicle: m.vehicles[vi] || null });
+      Object.assign(u, { name: m.names?.get(uid), human: !!(bits & 2), dead: bits & 1, out: !!(bits & 16), aboard: !!(bits & 64), vehicle: m.vehicles[vi] || null, camo: camo || 0 });
+      if (bits & 128) u.stabUntil = m.clock + 0.15;
       if (u.isPlayer) continue; // where you are is yours to say (except in a vehicle)
       Object.assign(u, { to: at, sees: !(bits & 4), throwing: bits & 8 ? { t: 0.3 } : null, reload: bits & 32 ? 1 : 0, weapon: WEAPONS[weapon] });
     }
@@ -59,6 +60,7 @@ export function createNetMatch({ mode, team, id, send }) {
       m.units = m.units.filter((u) => u.isPlayer || seen.has(u.id));
       for (const uid of byId.keys()) if (uid !== id && !seen.has(uid)) byId.delete(uid);
     }
+    if (s.g) s.g.forEach(([crew, ammo, reload, yaw], i) => { Object.assign(m.guns[i], { crew: byId.get(crew) || null, ammo, reload: reload / 10, yaw: yaw / 50 }); });
     m.vehicles.forEach((v, i) => { v.driver = byId.get(s.v[i][10]) || null; });
     TEAMS.forEach((t, i) => {
       const [x, y, z, carrier, home] = s.f[i];
@@ -117,6 +119,9 @@ export function createNetMatch({ mode, team, id, send }) {
     send({ t: 'shoot', kind, from: vec(from), dir: vec(dir) });
     return { x: from.x + dir.x * 40, y: from.y + dir.y * 40, z: from.z + dir.z * 40 };
   };
+  m.knife = (u, dir) => { send({ t: 'knife', dir: vec(dir) }); return false; };
+  m.gunShot = (u, from, dir) => { m.shoot(u, from, dir, 'mounted'); return { x: from.x + dir.x * 40, y: from.y + dir.y * 40, z: from.z + dir.z * 40 }; };
+  m.reloadGun = () => send({ t: 'reloadGun' });
   m.throwItem = (u, kind, from, velocity) => send({ t: 'throw', kind, from: vec(from), vel: vec(velocity) });
   m.enter = (u, v) => { send({ t: 'enter', v: m.vehicles.indexOf(v) }); return false; };
   m.leave = () => send({ t: 'exit' });

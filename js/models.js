@@ -25,6 +25,7 @@ export function model(id) {
   const add = (geo, kind, x, y, z, rx = 0, ry = 0, rz = 0) => {
     const metal = kind === 'steel' || kind === 'black' || kind === 'brass';
     const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: T[kind], metalness: metal ? 0.35 : 0.05, roughness: metal ? 0.38 : 0.8, emissive: 0x111111 }));
+    m.userData.kind = kind;
     m.position.set(x, y, z); m.rotation.set(rx, ry, rz); g.add(m); return m;
   };
   const box = (w, h, d, k, x, y, z, rx) => add(new THREE.BoxGeometry(w, h, d), k, x, y, z, rx);
@@ -42,7 +43,14 @@ export function model(id) {
     return m;
   };
   const group = (name) => { const x = new THREE.Group(); g.add(x); g.userData[name] = x; return x; };
-  if (id === 'rifle') { // traced from the reference side view, in picture pixels
+  g.userData.id = id;
+  if (id === 'knife') { // a pocket knife: folding blade, brass pins, grip in your hand
+    plate([[.03,.052],[.15,.056],[.205,.068],[.17,.078],[.03,.082]], 0.007, 'steel');
+    plate([[.04,.072],[.14,.074],[.14,.077],[.04,.076]], 0.009, 'black');
+    plate([[-.065,.044],[.034,.046],[.038,.086],[-.06,.082],[-.072,.064]], 0.026, 'poly');
+    for (const u of [-.045, -.012, .022]) tube(0.006, 0.03, 'brass', 0, 0.065, -u, 0).rotation.z = Math.PI / 2;
+    for (const m of g.children) { m.position.multiplyScalar(1.5); m.scale.setScalar(1.5); m.position.y += 0.01; }
+  } else if (id === 'rifle') { // traced from the reference side view, in picture pixels
     const k = 0.000492, at = (list) => list.map(([x, y]) => [(x - 665) * k, (590 - y) * k]);
     const part = (list, w, kind, holes = [], parent) => plate(at(list), w, kind, holes.map(at), parent);
     const bar = (x1, x2, y, r, kind) => tube(r * k, (x2 - x1) * k, kind, 0, (590 - y) * k, -((x1 + x2) / 2 - 665) * k);
@@ -154,4 +162,27 @@ export function flagModel(team) {
   for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) * 7) * 0.07);
   add(cloth, 0xffffff, 0.52, 2.2, 0).material.map = flagCloth(team);
   return g;
+}
+
+// Gun camos. Paints the bodywork of a model with your picture; null puts the normal paint back.
+const PAINTED = { rifle: ['poly', 'black', 'steel'], pistol: ['black', 'poly', 'steel'], sniper: ['tan', 'black', 'can'], knife: ['poly'] };
+export function paint(group, camo) {
+  const kinds = PAINTED[group.userData.id];
+  if (!kinds) return;
+  group.updateMatrixWorld(true);
+  const back = group.matrixWorld.clone().invert(), at = new THREE.Vector3();
+  group.traverse((m) => {
+    if (!m.isMesh || !kinds.includes(m.userData.kind)) return;
+    const u = m.userData;
+    if (!u.plain) u.plain = { map: m.material.map, uv: m.geometry.attributes.uv, metalness: m.material.metalness };
+    if (camo && !u.wrapped) { // lay the picture along the whole gun, so it reads as one coat of paint
+      const p = m.geometry.attributes.position, uv = new Float32Array(p.count * 2), local = back.clone().multiply(m.matrixWorld);
+      for (let i = 0; i < p.count; i++) { at.fromBufferAttribute(p, i).applyMatrix4(local); uv[i * 2] = -at.z * 3 + at.x * 1.5; uv[i * 2 + 1] = at.y * 3 + at.x * 1.5; }
+      u.wrapped = new THREE.BufferAttribute(uv, 2);
+    }
+    m.geometry.setAttribute('uv', camo ? u.wrapped : u.plain.uv);
+    m.material.map = camo || u.plain.map;
+    m.material.metalness = camo ? 0.1 : u.plain.metalness;
+    m.material.needsUpdate = true;
+  });
 }

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { view } from './menuData.js';
-import { model, flagModel } from './models.js';
+import { view, camoView } from './menuData.js';
+import { model, flagModel, paint } from './models.js';
+import { camoArt } from './camoArt.js';
 import { TEAMS } from './teams.js';
-import { ITEMS, summary, shield } from './shop.js';
+import { ITEMS, summary, shield, priceOf } from './shop.js';
 
 function textTexture(lines, w, h, size, background) {
   const c = document.createElement('canvas');
@@ -31,7 +32,9 @@ export function label(lines, width, height, size, background, order, onTop = tru
 const pictures = new Map(); // kept, so a picture is only fetched once
 function picture(url) {
   if (!pictures.has(url)) {
-    const map = new THREE.TextureLoader().load(url); map.colorSpace = THREE.SRGBColorSpace; map.userData.keep = true;
+    // if it isn't in img/, it may have been uploaded beside index.html
+    const map = new THREE.TextureLoader().load(url, undefined, undefined, () => new THREE.ImageLoader().load(url.split('/').pop(), (image) => { map.image = image; map.needsUpdate = true; }));
+    map.colorSpace = THREE.SRGBColorSpace; map.userData.keep = true;
     pictures.set(url, map);
   }
   return pictures.get(url);
@@ -57,7 +60,7 @@ export function createMenu(scene) {
     title.onBeforeRender = (renderer) => renderer.clearDepth(); // then the item models are drawn over the scenery
     ITEMS.forEach((item, i) => {
       const x = (i % 7 - 3) * 0.49, y = i < 7 ? 0.22 : -0.45;
-      add(label([item.name, `${item.price} coins`, item.note || `have ${inv.owned[item.id] || 0}`], 0.47, 0.65, 34, 'rgba(30,48,58,0.95)', 11), x, y, -0.01);
+      add(label([item.name, `${priceOf(item, inv.mode)} coins`, item.note || `have ${inv.owned[item.id] || 0}`], 0.47, 0.65, 34, 'rgba(30,48,58,0.95)', 11), x, y, -0.01);
       const shown = model({ tankAmmo: 'molotov', planeBombs: 'grenade' }[item.id] || item.id);
       if (item.id === 'tankAmmo') for (const dx of [-0.08, 0.08]) { const m = model('molotov'); m.position.x = dx; shown.add(m); }
       if (item.id === 'sniper') { const sc = model('scope'); sc.position.set(0, 0.175, -0.08); shown.add(sc); }
@@ -65,18 +68,63 @@ export function createMenu(scene) {
       shown.scale.setScalar({ sniper: 0.32, rifle: 0.45, armour: 0.45 }[item.id] || 0.8);
       shown.traverse((m) => { if (m.isMesh) { m.material.transparent = true; m.renderOrder = 15; } });
       add(shown, x + (item.id === 'rifle' ? 0.07 : item.id === 'sniper' ? 0.07 : 0), y + 0.16, 0.14);
-      button('buy:' + item.id, 'BUY', inv.coins >= item.price ? '#2f8a46' : '#666666', x, y - 0.24, 0.4);
+      button('buy:' + item.id, 'BUY', inv.coins >= priceOf(item, inv.mode) ? '#2f8a46' : '#666666', x, y - 0.24, 0.4);
     });
     ['scope', 'armour', 'helmet'].forEach((id, i) => button('wear:' + id,
       `${id.toUpperCase()}: ${!inv.owned[id] ? '-' : inv.off[id] ? 'OFF' : 'ON'}`, '#37505e', (i - 1) * 0.72, -0.84, 0.68));
-    button('close', 'CLOSE SHOP', '#b33a2c', 0, -1.07, 1.1);
+    button('close', 'CLOSE SHOP', '#b33a2c', -0.6, -1.07, 1.1);
+    button('camos', 'CAMO SHOP', '#6b4fa0', 0.6, -1.07, 1.1);
     button('close', 'X CLOSE', '#b33a2c', 1.52, 0.72, 0.5); // a second one beside the title, at eye level
+  }
+  // a camo's picture, or a clearly marked empty slot
+  const slots = new Map();
+  function swatch(card) {
+    const art = camoArt(card.id);
+    if (art.texture) return art.texture;
+    const text = art.status === 'loading' ? ['loading…'] : ['IMAGE NOT ADDED', card.file + '.png'];
+    const key = text.join();
+    if (!slots.has(key)) { const t = textTexture(text, 256, 192, 24, '#3a4147'); t.userData.keep = true; slots.set(key, t); }
+    return slots.get(key);
+  }
+  function drawCamos({ wallet, camoPick, message }) {
+    const { sections, chosen, action } = camoView(wallet, camoPick);
+    const head = add(label([`CAMO SHOP    CAMO COINS: ${wallet.coins}`, message || (wallet.online ? (wallet.saved ? 'Online balance, kept by the server' : wallet.waiting ? 'Asking the server…' : 'This server is not saving camos yet (no WALLET_SECRET)') : '10 coins for every enemy you defeat')], 3.1, 0.26, 44, 'rgba(12,20,26,0.95)', 11), -0.15, 1.1, 0);
+    head.onBeforeRender = (renderer) => renderer.clearDepth();
+    sections.forEach((s, row) => {
+      const y = 0.75 - row * 0.4;
+      add(label([s.title, s.note], 0.74, 0.37, 31, s.locked ? 'rgba(48,40,40,0.95)' : 'rgba(30,48,58,0.95)', 11), -1.31, y, 0);
+      s.cards.forEach((card, i) => {
+        const x = -0.72 + i * 0.4, g = new THREE.Group();
+        const id = 'camoPick:' + card.id, color = card.picked || chosen.id === card.id ? '#f0f0f0' : card.state === 'equipped' ? '#2f8a46' : card.state === 'owned' ? '#37707e' : card.state === 'locked' ? '#3a3232' : '#6b5a34';
+        const block = flat({ color }, 12).make(new THREE.PlaneGeometry(0.38, 0.37));
+        g.userData.id = id; g.add(block);
+        const art = flat({ map: swatch(card) }, 13).make(new THREE.PlaneGeometry(0.34, 0.2));
+        if (card.state === 'locked') art.material.color.set(0x999999);
+        add(art, 0, 0.065, 0.005, g);
+        add(label([card.name, card.text], 0.36, 0.14, 30, 'rgba(12,20,26,0.9)', 14), 0, -0.11, 0.008, g);
+        add(g, x, y, 0);
+        buttons.push({ button: g, block, color });
+      });
+    });
+    // the chosen camo, close up, on a rifle
+    add(label([chosen.name, `Stage ${chosen.stage} · ${chosen.price} Camo Coins`], 0.8, 0.2, 34, 'rgba(12,20,26,0.95)', 11), 1.62, 0.74, 0);
+    add(flat({ map: swatch(chosen) }, 11).make(new THREE.PlaneGeometry(0.8, 0.5)), 1.62, 0.36, 0);
+    add(label([''], 0.8, 0.42, 20, 'rgba(70,84,92,0.95)', 11), 1.62, -0.13, -0.01);
+    const gun = model('rifle');
+    paint(gun, camoArt(chosen.id).texture);
+    gun.rotation.y = Math.PI / 2; gun.scale.setScalar(0.62);
+    gun.traverse((m) => { if (m.isMesh) { m.material.transparent = true; m.renderOrder = 15; } });
+    add(gun, 1.64, -0.14, 0.14);
+    button(action[0], action[1], action[2] ? '#2f8a46' : '#666666', 1.62, -0.48, 0.8);
+    button('camoClose', 'CLOSE CAMO SHOP', '#b33a2c', 1.62, -0.74, 0.8);
+    button('camoClose', 'X CLOSE', '#b33a2c', 1.65, 1.1, 0.45);
   }
   function draw(state) {
     group.traverse((o) => { o.geometry?.dispose(); if (!o.material?.map?.userData.keep) o.material?.map?.dispose(); o.material?.dispose(); });
     group.clear();
     buttons = [];
     if (state.screen === 'shop') return drawShop(state);
+    if (state.screen === 'camos') { if (shown !== 'camos') { focus = -1; shown = 'camos'; } return drawCamos(state); }
     if (state.screen === 'open') return button('open', 'OPEN SHOP', '#b8892f', 0, 0, 1.1);
     const { title, lines = [], buttons: list, columns = 1, width = 1.5, image } = view(state);
     if (state.screen !== shown) { focus = -1; shown = state.screen; }
@@ -115,6 +163,7 @@ export function createMenu(scene) {
   }
   // Put the menu in front of the player's head, facing them. The wide shop sits a little further and higher.
   function place(camera, shop = false, rigYaw = null, ahead = 0) {
+    const wide = shop === 'camos';
     const head = camera.getWorldPosition(new THREE.Vector3());
     const dir = camera.getWorldDirection(new THREE.Vector3());
     dir.y = 0; dir.normalize();
@@ -122,7 +171,7 @@ export function createMenu(scene) {
       const yaw = rigYaw + ahead, before = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
       if (before.dot(dir) > 0.35) dir.copy(before);
     }
-    const far = shop ? 2.3 : 2;
+    const far = wide ? 2.2 : shop ? 2.3 : 2;
     group.position.set(head.x + dir.x * far, head.y - (shop ? 0 : 0.15), head.z + dir.z * far);
     group.rotation.set(0, Math.atan2(-dir.x, -dir.z), 0);
     group.updateMatrixWorld(true);

@@ -10,7 +10,8 @@ export const TARGET = 100, CAPTURES = 5;
 export const STATUE_HP = 24000, COUNTDOWN = 10, MAX_TEAM = 25;
 // the guns people carry (bots use the weaker set below)
 export const ARMS = { pistol: { damage: 20, gap: 0.35, range: 60 }, rifle: { damage: 12, gap: 0.1, range: 60 }, sniper: { damage: 999, gap: 6, range: 150 },
-  mounted: { damage: 18, gap: 0.14, range: 100 } }; // the D-Day bunker guns
+  mounted: { damage: 50, gap: 0.6, range: 90 } }; // the D-Day bunker guns: slow, and three hits finish anyone
+export const KNIFE = { reach: 2.4 }; // one hit is enough
 // no alliances: everyone who is not on your own team is an enemy
 const LANES = [-36, -24, -12, 0, 12, 24, 36]; // how far to the side of the straight route each bot likes to go
 const each = (value) => Object.fromEntries(TEAMS.map((t) => [t, value()]));
@@ -64,7 +65,7 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
     const beside = (rnd() - 0.5) * 20; // leave a little room round the player's own spawn point
     const { x, z } = u.isPlayer ? local(u.team, 0, 0) : u.human ? local(u.team, 0, (u.id % 5 - 2) * 1.2) : local(u.team, rnd() * 6 - 4, beside + Math.sign(beside) * 2.5);
     Object.assign(u, { x, z, y: floorAt(x, z, 0), vy: 0, grounded: true, hp: 150, shield: u.human ? u.shield || 0 : rnd() < 0.3 ? 25 : 0,
-      weapon: u.human ? u.weapon || null : u.id % 8 === 1 ? 'sniper' : u.id % 4 === 2 ? 'pistol' : 'rifle', rounds: 0, reload: 0, vehicle: null, claim: null, dead: 0, safe: 2.5, cool: rnd(), nades: !u.human && u.id % 2 ? 2 : 0, mollies: !u.human && u.id % 5 === 0 ? 1 : 0, throwing: null, throwAt: Math.max(u.throwAt || 0, (m.time || 0) + 4 + rnd() * 10), think: rnd() * 0.6, target: null, sees: false, dir: 0, side: 0, acc: 0, goal: null });
+      weapon: u.human ? u.weapon || null : u.id % 8 === 1 ? 'sniper' : u.id % 4 === 2 ? 'pistol' : 'rifle', rounds: 0, reload: 0, vehicle: null, claim: null, dead: 0, safe: 2.5, mgHits: 0, knifing: 0, knifeAt: 0, stabUntil: 0, cool: rnd(), nades: !u.human && u.id % 2 ? 2 : 0, mollies: !u.human && u.id % 5 === 0 ? 1 : 0, throwing: null, throwAt: Math.max(u.throwAt || 0, (m.time || 0) + 4 + rnd() * 10), think: rnd() * 0.6, target: null, sees: false, dir: 0, side: 0, acc: 0, goal: null });
   };
   m.pickUp = (u) => {
     if (u.dead || u.vehicle || m.over || m.mode !== 'FLAG' || m.carrying(u)) return false;
@@ -141,6 +142,54 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
     if (by.team in m.score && ++m.score[by.team] >= TARGET && m.mode === 'KILLS') win(by.team);
     return true;
   };
+  // three machine-gun hits, whatever armour is worn
+  m.mgHit = (u, by) => {
+    if (u.dead || u.safe > 0 || m.over || u.vehicle || m.side(u.team) === m.side(by.team)) return false;
+    const amount = Math.ceil((u.hp + u.shield) / Math.max(1, 3 - (u.mgHits || 0)));
+    u.mgHits = (u.mgHits || 0) + 1;
+    return m.hurt(u, amount, by);
+  };
+  // a person's knife: the nearest enemy just in front of them. One hit.
+  m.knife = (u, dir) => {
+    if (u.dead || u.out || u.vehicle || m.over || m.noFire || m.countdown > 0) return false;
+    u.stabUntil = m.clock + 0.45;
+    const flat = Math.hypot(dir.x, dir.z) || 1, fx = dir.x / flat, fz = dir.z / flat;
+    const inReach = (o, size = 0) => {
+      const dx = o.x - u.x, dz = o.z - u.z, d = Math.hypot(dx, dz);
+      if (d > KNIFE.reach + size || Math.abs(o.y - u.y) > 1.6 || (d > 0.7 && (dx * fx + dz * fz) / d < 0.5) || !canSee(u, o)) return null;
+      return d;
+    };
+    let best = null, near = 1e9;
+    for (const o of m.units) {
+      if (o === u || o.dead || o.out || o.vehicle || o.safe > 0 || m.side(o.team) === m.side(u.team)) continue;
+      const d = inReach(o);
+      if (d !== null && d < near) { best = o; near = d; }
+    }
+    let hit = false;
+    if (best) { best.shield = 0; hit = m.hurt(best, 1e6, u); } else hit = !!m.stabDead?.(u, inReach);
+    m.events.push({ type: 'knife', by: u, hit });
+    return hit;
+  };
+  // bots: when someone is nearly on top of them the knife is quicker than the gun. A short wind-up gives you a chance.
+  function stab(u, dt) {
+    const o = u.target;
+    if (u.knifing > 0) {
+      if ((u.knifing -= dt) <= 0 && o && !o.dead && !o.out && dist(u, o) < KNIFE.reach && Math.abs(o.y - u.y) < 1.6) {
+        const hit = o.safe <= 0 && rnd() < (o.human ? 0.65 : 0.8);
+        if (hit) { o.shield = 0; m.hurt(o, 1e6, u); }
+        m.events.push({ type: 'knife', by: u, hit });
+      }
+      return true;
+    }
+    if (!o || o.dead || o.out || o.vehicle || !u.sees || m.time < u.knifeAt || dist(u, o) > 1.7 || Math.abs(o.y - u.y) > 1.6) return false;
+    // now and then rather than every time: guns are still the main weapon
+    if (rnd() > 0.15) { u.knifeAt = m.time + 4; return false; }
+    u.dir = Math.atan2(o.x - u.x, o.z - u.z);
+    u.knifing = 0.45; u.knifeAt = m.time + 5; u.stabUntil = m.clock + 0.75;
+    return true;
+  }
+  // caught reloading with someone close: go in with the knife
+  const rush = (u) => !!(u.sees && u.target && !u.target.dead && !u.target.vehicle && u.reload > 0 && u.id % 3 === 0 && dist(u, u.target) < 4);
   // Molotov game effect: a short-lived damage circle that stays inside the map
   m.addFire = (x, y, z, by) => {
     const edge = boundsAt(x);
@@ -249,7 +298,7 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
     }
     if (vehicle) damage(m, vehicle, Math.min(30, gun.damage), u);
     if (statue) m.hurtStatue(statue, Math.min(250, gun.damage), u);
-    if (best) m.hurt(best, gun.damage, u);
+    if (best) { if (kind === 'mounted') m.mgHit(best, u); else m.hurt(best, gun.damage, u); }
     const other = m.rayHit?.(u, from, dir, kind, best ? range : gun.range); // zombies
     if (other) { range = other; best = vehicle = statue = null; }
     const end = best || vehicle || statue || other ? range : Math.min(40, gun.range);
@@ -367,7 +416,7 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
     return u.goal;
   }
   function move(u, dt) {
-    let g = goal(u);
+    let g = rush(u) ? { x: u.target.x, z: u.target.z, escort: true } : goal(u);
     const carrier = m.carrying(u), escort = g.escort, far = dist(u, g);
     // travel a little to one side of the straight line, so a team spreads over different routes
     if (!escort && far > 30) {
@@ -391,7 +440,7 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
     if (m.mode === 'FLAG' && (u.role === 'attack' || u.role === 'support')) m.pickUp(u);
   }
   if (rules) { // D-Day and Zombie Apocalypse have their own flow; they reuse the fighting above
-    rules(m, { rnd, options, team, makeUnit, fly, burn, tryThrow, windUp, dist, canSee, muzzle, say, MAX_TEAM });
+    rules(m, { rnd, options, team, makeUnit, fly, burn, tryThrow, windUp, dist, canSee, muzzle, say, stab, rush, MAX_TEAM });
     return m;
   }
   m.time = 0;
@@ -414,6 +463,7 @@ export function createMatch(team, rnd = Math.random, mode = 'FLAG', options = {}
       if ((u.think -= t) <= 0) { u.think = 0.5 + rnd() * 0.4; think(u); }
       if (u.target?.dead) { u.target = null; u.sees = false; }
       if (u.throwing) { windUp(u, t); continue; }
+      if (stab(u, t)) continue;
       tryThrow(u);
       move(u, t);
       if (u.claim && dist(u, u.claim) < 5) enter(m, u, u.claim);

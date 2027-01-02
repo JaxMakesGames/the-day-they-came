@@ -3,13 +3,13 @@
 import * as THREE from 'three';
 
 const W = 0.22, H = 0.09;
-function face(background, border, text) {
+function face(background, border, text, word = 'SHOP') {
   const c = document.createElement('canvas'); c.width = 320; c.height = 128;
   const g = c.getContext('2d');
   g.fillStyle = border; g.fillRect(0, 0, 320, 128);
   g.fillStyle = background; g.fillRect(10, 10, 300, 108);
   g.fillStyle = text; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = 'bold 84px Arial'; g.fillText('SHOP', 160, 68);
+  g.font = 'bold 84px Arial'; g.fillText(word, 160, 68);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -23,6 +23,9 @@ export function createWristShop(rig, camera, display) {
   };
   // left: on top of the wrist display. right: under the forearm, out of the way of your gun sights
   const left = make(), right = make();
+  // and a CAMOS button above each
+  const camoFace = face('#6b4fa0', '#fff6dc', '#ffffff', 'CAMOS'), camoLit = face('#e2d4ff', '#ffffff', '#1a1a14', 'CAMOS');
+  const extra = [left, right].map((b) => { const m = make(); m.material.map = camoFace; m.userData.camo = true; m.position.y = H + 0.012; b.add(m); return m; });
   left.position.y = 0.14;
   display.add(left);
   rig.add(right);
@@ -31,6 +34,7 @@ export function createWristShop(rig, camera, display) {
 
   function update(arms, hands, show) {
     left.visible = right.visible = show;
+    for (const m of extra) m.visible = show;
     if (!show) return;
     camera.getWorldPosition(eye);
     const i = hands.findIndex((h) => h.side > 0);
@@ -44,22 +48,26 @@ export function createWristShop(rig, camera, display) {
   // Where is this controller pointing, compared with the button on the other wrist?
   // Only counts while you are looking towards the button, so shooting past your arm can't open the shop.
   function aim(controller, side) {
-    const button = side > 0 ? left : right;
-    if (!button.visible || !side) return null;
+    const own = side > 0 ? left : right;
+    if (!own.visible || !side) return null;
     ray.ray.origin.setFromMatrixPosition(controller.matrixWorld);
     ray.ray.direction.set(0, 0, -1).transformDirection(controller.matrixWorld);
-    button.getWorldPosition(at);
     camera.getWorldPosition(eye); camera.getWorldDirection(forward);
-    if (normalTo.copy(at).sub(eye).normalize().dot(forward) < 0.82) return null; // more than 35 degrees away
-    const found = ray.intersectObject(button)[0];
-    if (found) return { button, over: true, distance: found.distance };
-    const distance = Math.max(0, normalTo.copy(at).sub(ray.ray.origin).dot(ray.ray.direction));
-    return distance && ray.ray.distanceToPoint(at) < 0.3 ? { button, over: false, distance } : null; // close: show the pointer
+    let close = null;
+    for (const button of [own, own.children[0]]) {
+      button.getWorldPosition(at);
+      if (normalTo.copy(at).sub(eye).normalize().dot(forward) < 0.82) continue; // more than 35 degrees away
+      const found = ray.intersectObject(button, false)[0];
+      if (found) return { button, over: true, distance: found.distance, camo: !!button.userData.camo };
+      const distance = Math.max(0, normalTo.copy(at).sub(ray.ray.origin).dot(ray.ray.direction));
+      if (distance && ray.ray.distanceToPoint(at) < 0.3) close ||= { button, over: false, distance }; // close: show the pointer
+    }
+    return close;
   }
   function highlight(pointedAt) {
-    for (const b of [left, right]) {
-      const on = pointedAt.includes(b);
-      b.material.map = on ? lit : normal;
+    for (const b of [left, right, ...extra]) {
+      const on = pointedAt.includes(b), camo = b.userData.camo;
+      b.material.map = on ? (camo ? camoLit : lit) : (camo ? camoFace : normal);
       b.scale.setScalar(on ? 1.15 : 1);
     }
   }

@@ -165,8 +165,8 @@ function buildDDay(scene) {
         ex.p === 'wait' || ex.p === 'final' || ex.p === 'results' ? '—' : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`);
       for (let i = 0; i < guns.length; i++) {
         const s = D.STATIONS[i], m = guns[i];
-        const user = match.units.find((u) => !u.out && Math.hypot(u.x - s.x, u.z - s.z) < 1.7 && Math.abs(u.y - s.y) < 1.2);
-        if (user) m.rotation.y = user.isPlayer ? Math.atan2(-eye.fx, -eye.fz) + Math.PI : user.dir;
+        const g = match.guns?.[i];
+        if (g?.crew) m.rotation.y = g.yaw;
       }
       const k = ex.p === 'crossing' ? 1 - ex.t / TIMES.crossing : ['battle', 'results', 'final'].includes(ex.p) ? 1 : 0;
       let puff = 0;

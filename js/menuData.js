@@ -1,6 +1,7 @@
 // What each menu screen shows and what each button does (no graphics here).
 // A button is [id, text, colour, extra]; extra = { col, row, width } places it on a grid.
 import { TEAMS, TEAM } from './teams.js';
+import { CAMOS, STAGES, openStage, remaining, camoById } from './camos.js';
 export const defaults = { mode: 'FLAG', sound: 70, turn: 'SNAP', speed: 'NORMAL', arms: 'ON', weather: 'FULL', name: '' };
 const options = { mode: ['FLAG', 'KILLS', 'TOWER', 'DDAY', 'ZOMBIE'], sound: [0, 35, 70, 100], turn: ['SNAP', 'SMOOTH'], speed: ['SLOW', 'NORMAL', 'FAST'], arms: ['ON', 'OFF'], weather: ['FULL', 'OFF'] };
 export const MODES = { FLAG: 'CAPTURE THE FLAG', KILLS: '100 KILLS', TOWER: 'LAST TOWER STANDING', DDAY: 'D-DAY', ZOMBIE: 'ZOMBIE APOCALYPSE' };
@@ -62,7 +63,8 @@ export function view(state) {
   if (screen === 'help') return { title: 'HOW TO PLAY', lines: ['Left stick walk, right stick turn, A jump', 'Push and lift your hands to swing along',
     'Grip: climb    Right trigger: fire or throw', 'Left trigger: reload    X: change weapon', 'B or Y: menu    Grip: take flag    Left stick click: scope',
     'VR shop: point at SHOP on your other wrist, pull trigger', 'Screen: WASD, click fire, right-click zoom', 'R reload, Q change, V scope, F flag',
-    'Last Tower Standing: shoot, burn and bomb enemy statues', 'Menus: mouse, arrow keys and Enter, or VR trigger', 'VR Molotov: hold trigger, swing, let go'], buttons: [BACK('home')] };
+    'Last Tower Standing: shoot, burn and bomb enemy statues', 'Menus: mouse, arrow keys and Enter, or VR trigger', 'VR Molotov: hold trigger, swing, let go',
+    'Knife: press C, or change to it and click. In VR, swing it', 'Camo Coins: 10 for every enemy (not zombies). K: camo shop'], buttons: [BACK('home')] };
   if (screen === 'daily') return { title: 'DAILY CHALLENGES', lines: ["Today's three. They change at midnight.",
     ...(state.daily || []).flatMap((c) => [`${c.done ? 'DONE  ' : ''}${c.text}`, `${c.got} / ${c.goal}     reward 250 coins`])], buttons: [BACK('home')] };
   if (screen === 'results') {
@@ -108,7 +110,7 @@ export function view(state) {
   return { title: 'THE DAY THEY CAME', lines: [online ? `ONLINE: ${mp.lobby?.name || ''}${mp.lobby?.code ? '   CODE ' + mp.lobby.code : ''}` : 'Team: ' + teamName(team)], columns: 2, buttons: [
     ['play', online ? 'BACK TO BATTLE' : 'PLAY', '#b8892f'], online ? ['mpLobby', 'LOBBY'] : ['modes', `MODE: ${MODES[s.mode]}`],
     online ? ['mpLeave', 'LEAVE SERVER', '#b33a2c'] : ['teams', 'CHOOSE TEAM'], online ? ['help', 'HOW TO PLAY'] : ['mpMenu', 'MULTIPLAYER', '#2a6f97'],
-    ['daily', 'DAILY CHALLENGES'], ['settings', 'SETTINGS'], ...(online ? [] : [['help', 'HOW TO PLAY']]),
+    ['camos', 'CAMO SHOP', '#6b4fa0'], ['daily', 'DAILY CHALLENGES'], ['settings', 'SETTINGS'], ...(online ? [] : [['help', 'HOW TO PLAY']]),
     ...(inVR ? [] : [['vr', 'ENTER VR', '#2a6f97']]), ['exit', 'EXIT']] };
 }
 
@@ -171,4 +173,24 @@ export function typeKey(state, key) {
   if (!t || state.screen !== 'keyboard') return;
   const k = key.toUpperCase();
   if ((KEYS.includes(k) || k === ' ') && t.value.length < FIELDS[t.field][1]) t.value += k;
+}
+
+// ---- the camo shop: five stages, all on one screen. Pick a camo, then buy or equip it ----
+export function camoView(wallet, picked) {
+  const open = openStage(wallet.owned);
+  const sections = STAGES.map((s, i) => {
+    const stage = i + 1, locked = stage > open, left = remaining(wallet.owned, open);
+    return { stage, title: `Stage ${stage} — ${s.count} camo${s.count > 1 ? 's' : ''}`, locked,
+      note: locked ? `LOCKED · ${left} more in Stage ${open}` : remaining(wallet.owned, stage) ? `${s.price} each · ${remaining(wallet.owned, stage)} to buy` : 'COMPLETE',
+      cards: CAMOS.filter((c) => c.stage === stage).map((c) => {
+        const owned = wallet.owned.includes(c.id);
+        const state = wallet.equipped === c.id ? 'equipped' : owned ? 'owned' : locked ? 'locked' : wallet.coins >= c.price ? 'buy' : 'poor';
+        return { ...c, state, text: { equipped: 'EQUIPPED ✓', owned: 'OWNED', locked: 'LOCKED', buy: `${c.price} coins`, poor: `${c.price} coins` }[state], picked: picked === c.id };
+      }) };
+  });
+  const c = camoById(picked) || camoById(wallet.equipped) || CAMOS[0];
+  const card = sections.flatMap((s) => s.cards).find((o) => o.id === c.id);
+  const action = card.state === 'equipped' ? ['camoOff', 'REMOVE CAMO', true] : card.state === 'owned' ? ['camoEquip:' + c.id, 'EQUIP', true]
+    : card.state === 'locked' ? ['camoNo', 'LOCKED', false] : card.state === 'buy' ? ['camoBuy:' + c.id, `BUY · ${c.price}`, true] : ['camoNo', `NEED ${c.price - wallet.coins} MORE`, false];
+  return { sections, chosen: card, action: wallet.waiting ? ['camoNo', 'CONNECTING…', false] : action };
 }

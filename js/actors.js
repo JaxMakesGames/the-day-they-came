@@ -1,6 +1,8 @@
 // Things you see: your arms and gun, the bots, tracers and the wrist display.
 import * as THREE from 'three';
-import { model, flagModel } from './models.js';
+import { model, flagModel, paint } from './models.js';
+import { camoArt } from './camoArt.js';
+import { camoId } from './camos.js';
 import { createScope } from './scope.js';
 import { SPECIES } from './species.js';
 import { boundsAt } from './world.js';
@@ -57,13 +59,22 @@ export function createAvatar(controls) {
   const scope = createScope(), vest = model('armour'), helmet = model('helmet');
   rig.add(vest, helmet); gun.add(scope.group);
   let anim = null;
-  for (const id of ['pistol', 'rifle', 'sniper', 'grenade', 'molotov']) {
+  for (const id of ['knife', 'pistol', 'rifle', 'sniper', 'grenade', 'molotov']) {
     const g = model(id); gun.add(g); models[id] = g;
   }
   mags.pistol = models.pistol.userData.mag; mags.rifle = models.rifle.userData.mag; mags.sniper = models.sniper.userData.mag;
   const bolt = models.sniper.userData.bolt;
   const pin = models.grenade.userData.pin;
-  const play = (type) => { anim = { type, t: 0, dur: type === 'reload' ? 1.2 : type === 'bolt' ? 1.4 : 0.45 }; };
+  const play = (type) => { anim = { type, t: 0, dur: type === 'reload' ? 1.2 : type === 'bolt' ? 1.4 : type === 'stab' ? 0.35 : 0.45 }; };
+  // the equipped camo, on every gun you hold
+  let wanted = null, painted = null;
+  function camo(id) {
+    wanted = id;
+    const map = id ? camoArt(id)?.texture || null : null;
+    if (map === painted) return;
+    painted = map;
+    for (const g of Object.values(models)) paint(g, map);
+  }
 
   const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 384;
   const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
@@ -81,6 +92,8 @@ export function createAvatar(controls) {
     if (anim && (anim.t += dt) >= anim.dur) anim = null;
     const p = anim ? anim.t / anim.dur : 0, drop = p < 0.5 ? p * 2 : (1 - p) * 2;
     if (anim?.type === 'pin') weapon = 'grenade';
+    if (anim?.type === 'stab') weapon = 'knife';
+    if (wanted) camo(wanted); // the picture may have only just arrived
     const right = hands.find((h) => h.side > 0)?.local;
     if (mags.pistol) { mags.pistol.position.y = 0; mags.rifle.position.y = 0; mags.sniper.position.y = 0; pin.position.x = 0; }
     // bolt: lift, pull back, push forward, close
@@ -114,6 +127,10 @@ export function createAvatar(controls) {
       if (holding) {
         gun.visible = true; gun.position.copy(h.local); gun.quaternion.copy(h.quat);
         if (anim?.type === 'reload') gun.rotateX(Math.sin(p * Math.PI) * 0.6);
+        if (anim?.type === 'stab') { // a quick thrust, tip leading
+          const jab = Math.sin(p * Math.PI);
+          gun.translateZ(-jab * 0.3); gun.rotateX(-jab * 0.25); a.hand.position.copy(gun.position);
+        }
       }
       if (side < 0) {
         hud.position.copy(elbow).lerp(target, 0.75); hud.position.y += 0.13;
@@ -137,7 +154,7 @@ export function createAvatar(controls) {
       texture.needsUpdate = true;
     }
   }
-  return { update, play, hud, scope, vest, gun, models, mags, pin, arms };
+  return { update, play, camo, hud, scope, vest, gun, models, mags, pin, arms };
 }
 
 export function createArmy(scene) {
@@ -151,6 +168,7 @@ export function createArmy(scene) {
   const body = new THREE.Object3D(), part = new THREE.Object3D();
   // the gun each bot holds: same kind as the one it fires
   const held = Object.entries({
+    knife: [['box', .02, .06, .3, 0, .03, .2, 0xd6dbe0], ['box', .05, .08, .14, 0, .02, -.02, 0x2b2d30], ['box', .06, .1, .03, 0, .03, .06, 0xb08a35]],
     rifle: [['box', .09, .12, .5, 0, 0, .1, 0x2e3236], ['drum', .05, .5, .05, 0, .02, .55, 0x111111, 1.5708], ['box', .07, .2, .1, 0, -.14, .2, 0x8a8f94, .25], ['box', .08, .13, .3, 0, -.02, -.28, 0x222222]],
     pistol: [['box', .07, .09, .28, 0, .02, .08, 0x1c1c1e], ['box', .06, .16, .08, 0, -.08, -.02, 0x333338, .25]],
     sniper: [['box', .09, .13, .75, 0, 0, .1, 0x8c7045], ['drum', .045, .75, .045, 0, .02, .8, 0x8c7045, 1.5708], ['drum', .1, .3, .1, 0, .02, 1.2, 0x8a7a62, 1.5708], ['drum', .09, .4, .09, 0, .14, .1, 0x111111, 1.5708], ['box', .08, .16, .25, 0, -.04, -.35, 0x222222]]
@@ -231,6 +249,29 @@ export function createArmy(scene) {
       mesh.scale.setScalar(c ? 0.75 : 1);
     }
   }
+  // other players who wear a camo get a real painted gun instead of the plain shared one
+  const guns = new Map(), skinned = new Set();
+  function camoGuns(match) {
+    skinned.clear();
+    for (const u of match.units) {
+      const id = camoId(u.camo);
+      if (!id || u.isPlayer || u.dead || u.vehicle || !['rifle', 'pistol', 'sniper'].includes(u.weapon) || u.stabUntil > match.clock) continue;
+      const map = camoArt(id)?.texture;
+      if (!map) continue;
+      const key = `${u.id} ${u.weapon} ${id}`;
+      let m = guns.get(key);
+      if (!m) { m = model(u.weapon); paint(m, map); m.userData.key = key; scene.add(m); guns.set(key, m); }
+      skinned.add(u.id);
+      const grip = SPECIES[u.team].gun;
+      body.position.set(u.x, u.y, u.z); body.rotation.set(0, u.dir, 0); body.scale.setScalar(1);
+      part.position.set(grip?.[0] ?? 0.12, (grip?.[1] ?? 1.14) - 0.05, (grip?.[2] ?? 0.75) - 0.25); part.rotation.set(0, Math.PI, 0);
+      body.updateMatrixWorld(true);
+      part.matrixWorld.decompose(m.position, m.quaternion, m.scale);
+      m.userData.seen = time;
+    }
+    for (const [key, m] of guns) if (m.userData.seen !== time) { scene.remove(m); m.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); guns.delete(key); }
+    part.rotation.set(0, 0, 0);
+  }
   function tracer(a, b) {
     lines.set([a.x, a.y, a.z, b.x, b.y, b.z], next * 6);
     life[next] = 0.07; next = (next + 1) % 40;
@@ -267,13 +308,16 @@ export function createArmy(scene) {
       });
       for (const m of [k.body, ...k.arms, ...k.legs]) m.instanceMatrix.needsUpdate = true;
     }
+    camoGuns(match);
     for (const [kind, mesh] of held) {
       let n = 0;
       for (const u of match.units) {
-        if (u.isPlayer || u.dead || u.vehicle || u.weapon !== kind) continue;
+        const stabbing = u.stabUntil > match.clock;
+        if (u.isPlayer || u.dead || u.vehicle || (stabbing ? 'knife' : u.weapon) !== kind || (!stabbing && skinned.has(u.id))) continue;
         body.position.set(u.x, u.y, u.z); body.rotation.set(0, u.dir, 0); body.scale.setScalar(1);
         const grip = SPECIES[u.team].gun;
-        part.position.set(grip?.[0] ?? 0.12, grip?.[1] ?? 1.14, grip?.[2] ?? 0.75); part.rotation.set(u.reload > 0 ? 0.7 : 0, 0, u.reload > 0 ? 0.5 : 0);
+        const jab = stabbing ? Math.max(0, Math.sin((u.stabUntil - match.clock) * 14)) * 0.35 : 0;
+        part.position.set(grip?.[0] ?? 0.12, grip?.[1] ?? 1.14, (grip?.[2] ?? 0.75) + jab); part.rotation.set(!stabbing && u.reload > 0 ? 0.7 : 0, 0, !stabbing && u.reload > 0 ? 0.5 : 0);
         body.updateMatrixWorld(true);
         if (n < 100) mesh.setMatrixAt(n++, part.matrixWorld);
       }

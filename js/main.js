@@ -23,7 +23,11 @@ async function boot() {
   const { createWeather } = await import('./weather.js');
   const { createDaily } = await import('./daily.js');
   const { createNet } = await import('./net.js');
+  const { STATIONS: DDAY_STATIONS } = await import('./ddayMap.js');
   const { createNetMatch } = await import('./netmatch.js');
+  const { createWallets } = await import('./wallet.js');
+  const { camoNumber } = await import('./camos.js');
+  const { onCamoArt } = await import('./camoArt.js');
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
@@ -54,6 +58,8 @@ async function boot() {
   const statues = createStatues(scene), weather = createWeather(scene, backdrop);
   const storage = (() => { try { return localStorage; } catch { return { getItem: () => null, setItem: () => {} }; } })();
   const daily = createDaily(storage);
+  const wallets = createWallets(storage);
+  const wallet = () => wallets.view(state.online);
   let moved = { tank: 0, fly: 0 }, sniped = -9, now = 0, flying = null, sentAt = 0, offlineTeam = null;
   const challenge = (id, amount) => { // daily challenges count things you already do
     const done = daily.add(id, amount);
@@ -88,6 +94,7 @@ async function boot() {
   }
   function freshKit() {
     state.inv = newInventory();
+    state.inv.mode = match.mode;
     state.inv.coins += daily.collect();
     arms = createArms(state.inv, match.player);
     pulling = 0; if (army.bottle) army.bottle.visible = false;
@@ -161,13 +168,18 @@ async function boot() {
     banner.material = next.material;
     banner.visible = true;
   }
-  let playing = false, placeIn = 2, lost = 0, mountedWait = 0;
+  let playing = false, placeIn = 2, lost = 0, mountedWait = 0, knifeWait = 0, knifeKey = false;
   const modes = createModeGame({ scene, controls, renderer, storage, banner,
     results: modeResults,
     resume: () => { if (['ddayRound', 'ddayFinal', 'zResults'].includes(state.screen) && !playing) startPlaying(); } });
   // ---- multiplayer ----
-  const redraw = () => { if (!playing && menu.group.visible && state.screen !== 'shop') menu.draw(state); };
+  const redraw = () => {
+    if (state.screen === 'camos') state.wallet = wallet();
+    if (!playing && menu.group.visible && state.screen !== 'shop') menu.draw(state);
+  };
+  onCamoArt(() => { if (state.screen === 'camos') redraw(); });
   const net = createNet({
+    hello: () => ({ t: 'wallet', token: wallets.token() }),
     onStatus: (text) => { state.mp.status = text; redraw(); },
     onMessage: (m) => {
       const mp = state.mp, live = state.online && match.online;
@@ -194,14 +206,21 @@ async function boot() {
         if (live) { const [x, y, z, seq] = m.at; Object.assign(match.player, { x, y, z, seq, vehicle: null }); controls.sit(null); controls.spawn(match.player); }
         return;
       } else if (m.t === 'restocked') { state.inv.coins -= m.paid; state.message = m.message; sfx.play(m.paid ? 'buy' : 'fail'); if (state.screen === 'shop' && !playing) menu.draw(state); return; }
+      else if (m.t === 'wallet') {
+        wallets.server(m);
+        if (m.message) { state.message = m.message; sfx.play(m.ok === false ? 'fail' : 'buy'); }
+        if (state.screen === 'camos') redraw();
+        return;
+      }
       else if (m.t === 'notice') mp.status = m.message;
-      else if (m.t === 'error') { mp.status = m.message; if (state.screen === 'lobby' && !mp.lobby) state.screen = 'mp'; }
+      else if (m.t === 'error') { mp.status = m.message.startsWith('Your game is out of date') ? 'The game and server versions differ. Reload; if it stays, the server needs updating.' : m.message; if (state.screen === 'lobby' && !mp.lobby) state.screen = 'mp'; }
       else if (m.t === 'closed') { if (state.online) { goOffline(); openMenu(); state.screen = 'mp'; } }
       redraw();
     }
   });
   function goOffline() {
     const status = state.mp.status;
+    wallets.forget();
     state.online = false; state.mp.lobby = null; state.mp.status = status;
     state.team = offlineTeam;
     load(state.settings.mode, () => { newMatch(state.team || 'gorillas'); if (special(state.settings.mode)) { openMenu(); state.screen = 'mp'; menu.draw(state); } });
@@ -217,7 +236,7 @@ async function boot() {
   warning.position.set(0, 0, -1.2);
   warning.visible = false;
   controls.camera.add(warning);
-  const guide = () => match.player.out ? (special(match.mode) ? modes.spectating(match) : 'ELIMINATED · your statue fell · WASD move and watch · Esc menu') : `WASD move · Space jump · Click fire · R reload · Q weapon · E shop · Esc menu | HP ${match.player.hp} Shield ${match.player.shield} · ${arms.weapon || 'no weapon'} ${arms.ammoText()} ${special(match.mode) ? '' : ' · F flag'} · V scope · Coins ${state.inv.coins}`;
+  const guide = () => match.player.out ? (special(match.mode) ? modes.spectating(match) : 'ELIMINATED · your statue fell · WASD move and watch · Esc menu') : `WASD move · Space jump · Click fire · R reload · Q weapon · C knife · E shop · K camos · Esc menu | HP ${match.player.hp} Shield ${match.player.shield} · ${arms.weapon || 'no weapon'} ${arms.ammoText()} ${special(match.mode) ? '' : ' · F flag'} · V scope · Coins ${state.inv.coins} · Camo ${wallet().coins}`;
   const shopHere = () => match.shops?.().find((s) => (s.side === 'all' || s.side === match.side(match.player.team)) && Math.hypot(controls.pos.x - s.x, controls.pos.z - s.z) < 3.2 && Math.abs(controls.pos.y - s.y) < 2);
   const canShop = () => playing && !match.player.dead && !!(match.shops ? shopHere() : nearShop(controls.pos, match.player.team));
   function openShop() {
@@ -235,6 +254,42 @@ async function boot() {
   }
 
   const lock = () => canvas.requestPointerLock?.()?.catch?.(() => {});
+
+  // the camo shop: open it from any menu, from the weapon shop, your wrist, or the K key
+  function openCamos() {
+    state.camoBack = playing ? 'play' : state.screen === 'shop' ? 'shop' : 'home';
+    playing = false;
+    sfx.play('open');
+    Object.assign(state, { screen: 'camos', message: '', camoPick: null, wallet: wallet() });
+    banner.visible = false;
+    menu.draw(state);
+    menu.group.visible = true;
+    controls.level();
+    placeIn = 2;
+    $('hud').textContent = 'Click a camo, then BUY or EQUIP';
+    document.exitPointerLock?.();
+  }
+  function closeCamos() {
+    state.message = '';
+    if (state.camoBack === 'shop') return openShop();
+    if (state.camoBack === 'play') return startPlaying();
+    openMenu();
+  }
+  function camoAction(id) {
+    if (id.startsWith('camoPick:')) { state.camoPick = id.slice(9); state.message = ''; }
+    else if (id === 'camoNo') sfx.play('fail');
+    else {
+      const [what, camo = null] = id.split(':');
+      if (state.online) { net.send(what === 'camoBuy' ? { t: 'camoBuy', id: camo } : { t: 'camoEquip', id: camo }); state.message = 'Asking the server…'; }
+      else {
+        const result = what === 'camoBuy' ? wallets.buy(camo) : wallets.equip(camo);
+        state.message = result.message;
+        sfx.play(result.ok ? (what === 'camoBuy' ? 'buy' : 'attach') : 'fail');
+      }
+    }
+    state.wallet = wallet();
+    menu.draw(state);
+  }
 
   function openMenu() {
     playing = false;
@@ -298,6 +353,9 @@ async function boot() {
     if (id === 'vr') return enterVR();
     if (id === 'open') return openShop();
     if (id === 'close') return startPlaying();
+    if (id === 'camos') return openCamos();
+    if (id === 'camoClose') return closeCamos();
+    if (id.startsWith('camo')) return camoAction(id);
     if (id.startsWith('wear:')) {
       const ok = arms.toggle(id.slice(5));
       state.message = ok ? '' : 'Buy it first.';
@@ -363,7 +421,8 @@ async function boot() {
     };
     controller.addEventListener('selectstart', () => {
       sfx.unlock();
-      if (playing && pointer.over >= 0.12 && wristShop.aim(controller, controls.hands[i].side)?.over) { sfx.play('click'); return openShop(); }
+      const wristed = playing && pointer.over >= 0.12 && wristShop.aim(controller, controls.hands[i].side);
+      if (wristed?.over) { sfx.play('click'); return wristed.camo ? openCamos() : openShop(); }
       const b = (!playing && aim()) || (aim(), openButton.group.visible && openButton.hit(menu.ray)); if (b) select(b); });
     return Object.assign(pointer, { aim });
   });
@@ -392,8 +451,10 @@ async function boot() {
       if (by) { e.preventDefault(); return menu.step(by); }
       if (e.key === 'Enter') { e.preventDefault(); const b = menu.focused(); if (b) select(b); return; }
     }
-    if (e.code === 'Escape' && (playing || state.screen === 'shop')) openMenu();
+    if (e.code === 'KeyK' && $('goodbye').hidden && !loading) { if (state.screen === 'camos' && !playing) return closeCamos(); if (playing || state.screen === 'home') return openCamos(); }
+    if (e.code === 'Escape' && (playing || state.screen === 'shop' || state.screen === 'camos')) openMenu();
     if (e.code === 'KeyE' && canShop()) openShop();
+    if (e.code === 'KeyC' && playing && !e.repeat) knifeKey = true; // remembered, so a quick tap is never missed
     if (playing && (e.code === 'Space' || e.code === 'Enter')) modes.skip(match);
   });
   document.addEventListener('pointerlockchange', () => {
@@ -451,7 +512,7 @@ async function boot() {
     if (v && alive) driving(dt, v, input); else if (alive) boarding(input); else fleet.prompt.visible = false;
     fleet.held.visible = !!me.vehicle;
     if (me.vehicle) { const h = controls.camera.position; fleet.held.position.set(h.x, h.y - 0.5, h.z - 0.6); fleet.held.rotation.z = -(input.look?.yaw || 0) + (me.vehicle.yaw || 0); }
-    if (input.menu && (playing || state.screen === 'shop')) openMenu();
+    if (input.menu && (playing || state.screen === 'shop' || state.screen === 'camos')) openMenu();
     else if (input.menu && !playing && state.online && match.player.team) startPlaying();
     if (!me.vehicle && !riding) Object.assign(me, { x: controls.pos.x, y: controls.pos.y, z: controls.pos.z });
     if (playing) battle(dt, input, alive);
@@ -474,15 +535,19 @@ async function boot() {
     const filming = !vr && modes.cinematic(match);
     modes.update(match, dt, now, playing, vr, filming ? modes.film : controls.camera);
     avatar.gun.parent && (avatar.gun.parent.userData.seated = !!me.vehicle);
+    const camoOn = wallet().equipped;
+    avatar.camo(camoOn);
+    me.camo = camoNumber(camoOn);
+    const gunAt = match.gunOf?.(me);
     avatar.update(me.team, arms.weapon, [`HEALTH ${Math.ceil(me.hp)}/150`, `ARMOUR ${me.shield}/50`, `WEAPON ${(arms.weapon || 'none').toUpperCase()}`,
-      `AMMO ${arms.ammoText()}`, ...(special(match.mode) ? modes.lines(match).slice(0, 4) : [...(heading() ? [heading()] : []), ...TEAMS.map(wrist)])], dt, { armour: arms.worn('armour'), helmet: arms.worn('helmet'), scope: arms.worn('scope') });
+      gunAt ? `MOUNTED GUN ${gunAt.reload > 0 ? 'RELOADING ' + Math.ceil(gunAt.reload) + 's' : gunAt.ammo + '/30'}` : `AMMO ${arms.ammoText()}`, `COINS ${state.inv.coins}  CAMO ${wallet().coins}`, ...(special(match.mode) ? modes.lines(match).slice(0, 4) : [...(heading() ? [heading()] : []), ...TEAMS.map(wrist)])], dt, { armour: arms.worn('armour'), helmet: arms.worn('helmet'), scope: arms.worn('scope') });
     wristShop.update(avatar.arms, controls.hands, vr && playing && !me.dead && !me.vehicle);
     if (playing && match.countdown > 0) { showBanner(`LAST TOWER STANDING · ${Math.ceil(match.countdown)}`); bannerTime = 0.4; }
     wristShop.highlight(wristAim.filter((a, i) => a?.over && playing).map((a) => a.button));
     controls.rig.userData.reach = arms.weapon === 'sniper' ? 0.8 : arms.weapon === 'rifle' ? 0.6 : arms.weapon === 'pistol' ? 0.2 : 0;
     flash.material.opacity = shake = Math.max(0, shake - dt);
     flash.visible = shake > 0;
-    if (!playing && placeIn > 0 && --placeIn === 0) menu.place(controls.camera, state.screen === 'shop', vr ? controls.rig.rotation.y : null, ahead);
+    if (!playing && placeIn > 0 && --placeIn === 0) menu.place(controls.camera, state.screen === 'camos' ? 'camos' : state.screen === 'shop', vr ? controls.rig.rotation.y : null, ahead);
     const reach = []; // how far along each pointer the thing it is on lies
     const hovered = playing ? [] : (vr ? pointers.map((p, i) => { const b = p.aim(); reach[i] = b?.distance; return b; }) : [mouseHit()]);
     const nearShopNow = canShop();
@@ -512,7 +577,8 @@ async function boot() {
     warning.visible = lost > 2;
     if (playing && !vr) {
       const v = match.player.vehicle;
-      const text = v ? `${v.type.toUpperCase()}  health ${Math.ceil(v.hp)}  ${v.type === 'tank' ? 'Molotovs' : 'bombs'} ${v.ammo}  speed ${Math.round(v.speed)}  height ${Math.round(v.y)} | SPACE fire · E get out` : (nearShopNow ? 'PRESS E TO OPEN SHOP | ' : '') + guide();
+      const mg = match.gunOf?.(match.player);
+      const text = v ? `${v.type.toUpperCase()}  health ${Math.ceil(v.hp)}  ${v.type === 'tank' ? 'Molotovs' : 'bombs'} ${v.ammo}  speed ${Math.round(v.speed)}  height ${Math.round(v.y)} | SPACE fire · E get out` : (nearShopNow ? 'PRESS E TO OPEN SHOP | ' : '') + (mg ? `MACHINE GUN ${mg.reload > 0 ? 'RELOADING ' + Math.ceil(mg.reload) + 's' : mg.ammo + '/30'} (fires by itself · click to aim yourself) | ` : '') + guide();
       if ($('hud').textContent !== text) $('hud').textContent = text;
     }
     const zoom = playing && !vr && zooming && hasSight();
@@ -595,7 +661,8 @@ async function boot() {
       const atFlag = (h) => TEAMS.some((t) => t !== me.team && Math.hypot(h.world.x - match.flags[t].x, h.world.z - match.flags[t].z) < 1.3);
       if (input.grab || controls.hands.some((h) => h.squeeze && h.world && atFlag(h))) match.pickUp(me);
       if (input.swap) { arms.swap(); sfx.play('pickup'); }
-      if (input.reload && !(pulling > 0)) {
+      if (match.mounted?.(me) && input.reload) match.reloadGun(me);
+      else if (input.reload && !(pulling > 0)) {
         const ok = arms.reload();
         sfx.play(ok ? 'reload' : 'empty');
         if (ok) avatar.play('reload');
@@ -608,9 +675,14 @@ async function boot() {
         handLast.copy(right.grip.position);
       }
       mountedWait -= dt;
-      if (match.mounted?.(me)) { // standing at a bunker gun: unlimited, and it reaches the water's edge
+      // the knife: its own key, a swing of the hand in VR, or the trigger while you hold it
+      knifeWait -= dt;
+      const swung = vr && arms.weapon === 'knife' && handSpeed.length() > 2.2;
+      if (knifeKey || swung) stab(camera);
+      knifeKey = false;
+      if (match.mounted?.(me) && arms.weapon !== 'knife') { // standing at a bunker gun: it fires itself; you may aim it instead
         held = false;
-        if (input.fire && mountedWait <= 0) { mountedWait = 0.15; shoot(camera, 'mounted'); }
+        if (input.fire && mountedWait <= 0) { mountedWait = 0.75; shoot(camera, 'mounted'); }
       } else if (arms.weapon === 'molotov' && vr) { // hold the trigger to grip it, swing and let go to throw
         if (input.fire && !battle.held) held = true;
         if (held && !input.fire) { held = false; shoot(camera); }
@@ -634,6 +706,24 @@ async function boot() {
       if (e.type === 'throw') { sfx.play('grenade', heard(30), e); continue; }
       if (e.type === 'boom') { army.explode(e); sfx.play('boom', heard(90), e); shudder(e); continue; }
       if (e.type === 'molotov') { sfx.play('shatter', heard(40), e); continue; }
+      if (e.type === 'mgreload') { sfx.play('reload', Math.max(0, heard(25)), e); continue; }
+      if (e.type === 'knife') {
+        const who = e.by;
+        if (who && who !== me && who.x !== undefined) {
+          who.stabUntil = match.clock + 0.45;
+          const near = 1 - Math.hypot(who.x - me.x, who.z - me.z) / 18;
+          if (near > 0) sfx.play(e.hit ? 'stab' : 'knife', near, who);
+        } else if (who === me && e.hit && match.online) sfx.play('stab');
+        continue;
+      }
+      if (e.type === 'shot' && e.mg !== undefined) { // a bunker machine gun
+        const s = match.guns[e.mg], q = DDAY_STATIONS[e.mg], from = { x: q.x - 0.9, y: q.y + 1.15, z: q.z };
+        if (s) s.yaw = Math.atan2(e.to.x - q.x, e.to.z - q.z);
+        army.tracer(from, { x: e.to.x, y: e.to.y + 0.9, z: e.to.z });
+        const near = 1 - Math.hypot(from.x - me.x, from.z - me.z) / 90;
+        if (near > 0.1) sfx.play('mg', near * 0.5, from);
+        continue;
+      }
       if (e.type === 'shot' || (e.type === 'gunshot' && e.by !== me)) {
         const bot = e.type === 'shot', from = bot ? e.from : e.by;
         army.tracer(bot ? muzzle(from) : e.from, bot ? { x: e.to.x, y: e.to.y + 1, z: e.to.z } : e.to);
@@ -642,6 +732,8 @@ async function boot() {
       } else if (e.type === 'hurt') { if (e.unit === me) { sfx.play('hurt'); shake = 0.45; } }
       else if (e.type === 'kill') {
         if (e.by.isPlayer) {
+          // offline Camo Coins are counted here; online only the server may
+          if (!match.online && match.mode !== 'ZOMBIE') wallets.kill();
           state.inv.coins += 50;
           challenge('kills', 1);
           if (now - sniped < 1.5) challenge('sniper', 1);
@@ -652,10 +744,10 @@ async function boot() {
         if (e.unit !== me) continue;
         state.inv.coins += e.coins || 0;
         if (e.ammo) {
-          if (!state.inv.owned.pistol) { state.inv.owned.pistol = 1; arms.rounds.pistol = 20; arms.weapon ||= 'pistol'; }
+          if (!state.inv.owned.pistol) { state.inv.owned.pistol = 1; arms.rounds.pistol = 20; if (arms.weapon === 'knife') arms.weapon = 'pistol'; }
           state.inv.owned.pistolAmmo = Math.max(state.inv.owned.pistolAmmo || 0, 4);
         }
-      } else if (e.type === 'zkill') { if (e.by === me) { state.inv.coins += e.coins; challenge('kills', 1); } }
+      } else if (e.type === 'zkill') { if (e.unit === me) { state.inv.coins += e.coins; challenge('kills', 1); } }
       else if (e.type === 'dday') { if (e.at === 'aboard' && e.unit === me) controls.spawn(me, -Math.PI / 2); }
       else if (e.type === 'capture') { if (e.by === me) challenge('capture', 1); }
       else if (e.type === 'statueHit') { if (e.by === me) challenge('statue', e.amount); }
@@ -695,10 +787,21 @@ async function boot() {
     challenge('throws', 1);
   }
 
+  function stab(camera) {
+    if (knifeWait > 0 || match.countdown > 0 || match.over || match.player.vehicle || (match.mode === 'DDAY' && match.ex.p !== 'battle')) return;
+    knifeWait = 0.6;
+    const vr = renderer.xr.isPresenting, hand = controls.hands.find((h) => h.side > 0);
+    const aim = vr ? hand.aim : camera;
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(aim.getWorldQuaternion(new THREE.Quaternion()));
+    avatar.play('stab'); sfx.play('knife');
+    if (match.knife(match.player, dir)) sfx.play('stab');
+  }
+
   function shoot(camera, mounted) {
     if (match.countdown > 0 || match.over || (match.mode === 'DDAY' && match.ex.p !== 'battle')) return;
     const kind = mounted || arms.fire();
     if (!kind) return;
+    if (kind === 'knife') return stab(camera);
     if (kind === 'empty') return sfx.play('empty');
     if (kind === 'noscope') { showBanner('ATTACH THE SCOPE TO FIRE'); bannerTime = 2; return sfx.play('fail'); }
     const me = match.player, vr = renderer.xr.isPresenting;
@@ -720,7 +823,13 @@ async function boot() {
       match.throwItem(me, 'molotov', from, v);
       return challenge('throws', 1);
     }
-    sfx.play(kind === 'mounted' ? 'rifle' : kind);
+    if (kind === 'mounted') { // the gun's own ammunition and rate of fire decide
+      const end = match.online ? match.gunShot(me, from, dir) : match.shoot(me, from, dir, kind);
+      const g = match.gunOf(me);
+      if (end && (!match.online || (g && g.ammo > 0 && !(g.reload > 0)))) { sfx.play('mg'); army.tracer(from, end); }
+      return;
+    }
+    sfx.play(kind);
     if (kind === 'sniper') { avatar.play('bolt'); sfx.play('bolt'); sniped = now; }
     if (vr && arms.worn('scope')) avatar.scope.group.getWorldPosition(from);
     const end = match.shoot(me, from, dir, kind);
