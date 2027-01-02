@@ -12,7 +12,7 @@ if not LIB.exists():
         "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", timeout=60).read())
 
 # Only these are published: no certificates, keys or setup scripts
-files = [ROOT / "index.html", LIB, *sorted((ROOT / "css").glob("*.css")), *sorted((ROOT / "js").glob("*.js"))]
+files = [ROOT / "index.html", LIB, *sorted((ROOT / "css").glob("*.css")), *sorted((ROOT / "js").glob("*.js")), *sorted((ROOT / "img").glob("*.jpg"))]
 shutil.rmtree(OUT, ignore_errors=True)
 names, digest = [], hashlib.sha256()
 for f in files:
