@@ -1,0 +1,8 @@
+{
+  "name": "the-day-they-came-server",
+  "version": "1.0.0",
+  "description": "Real-time multiplayer server for THE DAY THEY CAME. No dependencies.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": { "start": "node server.js", "test": "node test/load.js", "sync": "node sync-shared.js" }
+}
