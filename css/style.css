@@ -17,3 +17,7 @@ button { font: bold 22px Arial, sans-serif; padding: 14px 32px; border: 0; backg
 #scores div { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; padding: 4px 10px; background: rgba(0,0,0,.65); border-left: 5px solid; }
 #scores i { width: 14px; height: 10px; }
 #scores span { margin-left: auto; padding-left: 10px; opacity: .8; }
+#cine { position: fixed; inset: 0; z-index: 4; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 9vh; pointer-events: none; text-align: center; text-shadow: 0 2px 8px #000; border-top: 7vh solid #000; border-bottom: 7vh solid #000; box-sizing: border-box; }
+#cine h1 { margin: 0 0 8px; font: bold clamp(48px, 11vw, 130px) 'Arial Narrow', Arial, sans-serif; letter-spacing: .25em; color: #f4e7c1; }
+#cine p { margin: 2px; font-size: clamp(16px, 2.4vw, 28px); }
+#cine small { margin-top: 14px; opacity: .75; font-size: 15px; }
